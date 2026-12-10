@@ -122,7 +122,15 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   };
 
   return (
-    <div className="imperial-screen">
+    <div
+      className="imperial-screen"
+      style={{
+        backgroundImage: `linear-gradient(160deg, rgba(24, 17, 11, 0.58) 0%, rgba(20, 14, 9, 0.72) 55%, rgba(16, 11, 7, 0.84) 100%), url(./bg/welcome-bg.jpg)`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundAttachment: 'fixed',
+      }}
+    >
       {/* Decorative ink-wash mountain & cloud backdrop */}
       <div className="imperial-bg-art" aria-hidden="true" />
 

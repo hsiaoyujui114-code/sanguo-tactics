@@ -132,8 +132,17 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
         )
       : null;
 
+  const bgUrl = battle.isSiege ? './bg/battle-siege-bg.jpg' : './bg/battle-field-bg.jpg';
+
   return (
-    <div className="battle-overlay">
+    <div
+      className="battle-overlay"
+      style={{
+        backgroundImage: `linear-gradient(rgba(14, 10, 7, 0.52), rgba(14, 10, 7, 0.72)), url(${bgUrl})`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
       <div className="battle-modal">
         {/* Top Header */}
         <div className="battle-header">
@@ -183,7 +192,14 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
 
         <div className="battle-body">
           {/* Square Grid */}
-          <div className="grid-panel">
+          <div
+            className="grid-panel"
+            style={{
+              backgroundImage: `linear-gradient(rgba(16, 12, 8, 0.32), rgba(16, 12, 8, 0.48)), url(${bgUrl})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+            }}
+          >
             <div
               className="square-grid"
               style={{
@@ -211,16 +227,27 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                     manhattan(selectedUnit.x, selectedUnit.y, x, y) <=
                       (STRATAGEM_MAP[castingStratagemId]?.range || 0);
 
+                  const terrainIcon =
+                    t === 'forest'
+                      ? '🌲'
+                      : t === 'mountain'
+                      ? '⛰'
+                      : t === 'water'
+                      ? '🌊'
+                      : t === 'wall'
+                      ? '🏯'
+                      : '';
+
                   return (
                     <div
                       key={`${x}-${y}`}
                       className={`grid-tile terrain-${t} ${isReach ? 'tile-reach' : ''} ${
                         inAtkRange ? 'tile-attackable' : ''
                       } ${inStratRange ? 'tile-strat' : ''} ${isSelected ? 'tile-selected' : ''}`}
-                      style={{ backgroundColor: TERRAIN_INFO[t].color }}
                       onClick={() => handleTileClick(x, y)}
                       title={`(${x},${y}) ${TERRAIN_INFO[t].name}: ${TERRAIN_INFO[t].desc}`}
                     >
+                      {terrainIcon && !unit && <span className="tile-icon">{terrainIcon}</span>}
                       <span className="tile-terrain-tag">
                         {t === 'plain' ? '' : TERRAIN_INFO[t].name.slice(0, 1)}
                       </span>
