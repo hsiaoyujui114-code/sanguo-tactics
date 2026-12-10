@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { getFactionSeeds } from '../data/generals';
+import { STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
 import {
   BrVictoryRule,
   FactionId,
@@ -19,10 +21,33 @@ function generateRoomCode(): string {
   return code;
 }
 
+const RECOMMENDED_5: Record<Exclude<FactionId, 'neutral'>, string[]> = {
+  wei: ['caocao', 'simayi', 'zhangliao', 'guojia', 'xuchu'],
+  shu: ['liubei', 'zhugeliang', 'guanyu', 'zhangfei', 'zhaoyun'],
+  wu: ['sunquan', 'zhouyu', 'luxun', 'ganning', 'taishici'],
+  qun: ['lvbu', 'diaochan', 'jiaxu', 'zhangjiao', 'gaoshun'],
+};
+
+const FACTION_DESC: Record<
+  Exclude<FactionId, 'neutral'>,
+  { name: string; motto: string; count: number }
+> = {
+  wei: { name: '曹魏', motto: '挾天子・虎豹騎・鬼才謀臣', count: 24 },
+  shu: { name: '蜀漢', motto: '五虎上將・臥龍鳳雛・連弩飛軍', count: 23 },
+  wu: { name: '東吳', motto: '四都督火攻・錦帆水軍・江東猛虎', count: 21 },
+  qun: { name: '群雄', motto: '飛將呂布・西涼鐵騎・太平天雷', count: 21 },
+};
+
 export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
+  const [step, setStep] = useState<'welcome' | 'setup'>('welcome');
   const [mode, setMode] = useState<GameMode>('quick');
   const [roomCode, setRoomCode] = useState<string>(generateRoomCode());
   const [playerFaction, setPlayerFaction] = useState<Exclude<FactionId, 'neutral'>>('shu');
+  const [selectedGeneralIds, setSelectedGeneralIds] = useState<string[]>(RECOMMENDED_5.shu);
+  const [sortBy, setSortBy] = useState<'total' | 'wu' | 'zhi' | 'tong'>('total');
+  const [searchText, setSearchText] = useState('');
+
+  // Quick Mode
   const [mapPreset, setMapPreset] = useState<QuickMapPreset>('standard_3k');
   const [quickPlayersMode, setQuickPlayersMode] = useState<'1v2' | '2v1' | '3p'>('1v2');
   const [fairLevel10, setFairLevel10] = useState<boolean>(false);
@@ -36,13 +61,55 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [bountyEnabled, setBountyEnabled] = useState<boolean>(true);
   const [wsUrl, setWsUrl] = useState<string>('');
 
+  // Modals on welcome/setup
+  const [showStratagemCodex, setShowStratagemCodex] = useState(false);
+  const [showFutureNotice, setShowFutureNotice] = useState<'google' | 'quests' | null>(null);
+
+  const factionGenerals = useMemo(() => {
+    const list = getFactionSeeds(playerFaction).filter(
+      (g) => !searchText.trim() || g.name.includes(searchText.trim()) || g.title.includes(searchText.trim())
+    );
+    return [...list].sort((a, b) => {
+      if (sortBy === 'wu') return b.stats.wu - a.stats.wu;
+      if (sortBy === 'zhi') return b.stats.zhi - a.stats.zhi;
+      if (sortBy === 'tong') return b.stats.tong - a.stats.tong;
+      const totA = a.stats.wu + a.stats.tong + a.stats.zhi + a.stats.zheng + a.stats.mei;
+      const totB = b.stats.wu + b.stats.tong + b.stats.zhi + b.stats.zheng + b.stats.mei;
+      return totB - totA;
+    });
+  }, [playerFaction, sortBy, searchText]);
+
+  const handleSelectMode = (chosenMode: GameMode) => {
+    setMode(chosenMode);
+    if (chosenMode === 'battle_royale') {
+      setMapPreset('full_13_provinces');
+    }
+    setStep('setup');
+  };
+
+  const handleSwitchFaction = (f: Exclude<FactionId, 'neutral'>) => {
+    setPlayerFaction(f);
+    setSelectedGeneralIds(RECOMMENDED_5[f]);
+  };
+
+  const toggleGeneral = (id: string) => {
+    setSelectedGeneralIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 5) return prev;
+      return [...prev, id];
+    });
+  };
+
   const handleLaunch = () => {
+    const finalPicks =
+      selectedGeneralIds.length > 0 ? selectedGeneralIds : RECOMMENDED_5[playerFaction];
     onStartGame({
       roomCode: roomCode.trim().toUpperCase() || generateRoomCode(),
       mode,
       maxPlayers,
       fillWithAi,
       playerFaction,
+      selectedGeneralIds: finalPicks,
       quickPlayersMode,
       fairLevel10,
       mapPreset: mode === 'battle_royale' ? 'full_13_provinces' : mapPreset,
@@ -55,185 +122,383 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   };
 
   return (
-    <div className="lobby-container">
-      <div className="lobby-card">
-        <div className="lobby-header">
-          <h1>三國戰棋｜純策略沙盤對戰</h1>
-          <p className="subtitle">
-            零劇情・據點連線大地圖・正方形棋盤格戰術戰鬥（8×8 野戰／10×10 攻城戰）
-          </p>
-        </div>
+    <div className="imperial-screen">
+      {/* Decorative ink-wash mountain & cloud backdrop */}
+      <div className="imperial-bg-art" aria-hidden="true" />
 
-        <div className="mode-tabs">
-          <button
-            className={`mode-tab ${mode === 'quick' ? 'active' : ''}`}
-            onClick={() => setMode('quick')}
-          >
-            <strong>快速遊戲模式</strong>
-            <span>三足鼎立・回合制（3 政令點／全域兵力池）</span>
+      {/* Top Account / Quest Bar (Reserved for Google Login & Quest System) */}
+      <div className="welcome-topbar">
+        <div className="topbar-brand">
+          <span className="seal-stamp">漢</span>
+          <span>三國戰棋・純策略沙盤</span>
+        </div>
+        <div className="topbar-actions">
+          <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
+            📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
           </button>
-          <button
-            className={`mode-tab ${mode === 'battle_royale' ? 'active' : ''}`}
-            onClick={() => {
-              setMode('battle_royale');
-              setMapPreset('full_13_provinces');
-            }}
-          >
-            <strong>大亂鬥模式</strong>
-            <span>即時無等待・房間代碼・自動防禦預案・聚賢閣／點將台</span>
+          <button className="btn-ghost" onClick={() => setShowFutureNotice('quests')}>
+            📋 任務清單（預留）
+          </button>
+          <button className="btn-gold-outline" onClick={() => setShowFutureNotice('google')}>
+            👤 Google 登入（即將支援）
           </button>
         </div>
+      </div>
 
-        <div className="lobby-grid">
-          <div className="form-group">
-            <label>選擇勢力</label>
-            <div className="faction-row">
-              {(['wei', 'shu', 'wu', 'qun'] as const).map((f) => (
-                <button
-                  key={f}
-                  className={`faction-btn f-${f} ${playerFaction === f ? 'selected' : ''}`}
-                  onClick={() => setPlayerFaction(f)}
-                >
-                  {f === 'wei' ? '魏（曹洪/樂進/李典）' : f === 'shu' ? '蜀（周倉/麋竺/簡雍）' : f === 'wu' ? '吳（韓當/程普/朱桓）' : '群（高順/張任/紀靈）'}
+      {/* ===== STEP 1: WELCOME SCREEN ===== */}
+      {step === 'welcome' && (
+        <div className="welcome-hero">
+          <div className="hero-emblem">
+            <div className="hero-seal">戰棋</div>
+            <h1 className="hero-title">三國戰棋</h1>
+            <p className="hero-tagline">
+              零劇情・純沙盤策略・89 位三國名將任選 5 大將・36 種演義奇謀攻伐
+            </p>
+            <div className="hero-badges">
+              <span>🗺 十三州據點連線圖</span>
+              <span>♟ 8×8 野戰／10×10 正方形攻城格</span>
+              <span>🔥 火攻・水攻・毒煙・萬箭・空城計</span>
+              <span>⚔️ 25 種 T1～T3 兵種與經典八陣</span>
+            </div>
+          </div>
+
+          <div className="welcome-prompt">請選擇遊玩模式，開始點將出征：</div>
+
+          <div className="welcome-mode-cards">
+            <button className="hero-mode-card card-quick" onClick={() => handleSelectMode('quick')}>
+              <div className="mode-card-tag">回合制・三足鼎立</div>
+              <h2>快速遊戲模式</h2>
+              <p>
+                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。支援 1v2 AI、2v1 與 3 人連線。
+              </p>
+              <div className="mode-card-cta">進入選勢力與點將 →</div>
+            </button>
+
+            <button className="hero-mode-card card-br" onClick={() => handleSelectMode('battle_royale')}>
+              <div className="mode-card-tag">即時無等待・多人房間</div>
+              <h2>大亂鬥模式</h2>
+              <p>
+                輸入 6 碼房間代碼同圖混戰（4～16 人／AI 補滿）！每 5 秒產出資源、即時行軍、自訂城池「自動防禦預案」、遇襲 10 秒手動接管、聚賢閣與點將台。
+              </p>
+              <div className="mode-card-cta">建立／加入大亂鬥房間 →</div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===== STEP 2: SETUP & PICK 5 GENERALS ===== */}
+      {step === 'setup' && (
+        <div className="setup-container">
+          <div className="setup-card">
+            <div className="setup-header">
+              <div>
+                <button className="btn-ghost btn-sm" onClick={() => setStep('welcome')}>
+                  ← 返回歡迎畫面
                 </button>
+                <h2 style={{ margin: '6px 0 2px' }}>
+                  {mode === 'quick' ? '快速遊戲模式｜勢力與點將設定' : '大亂鬥模式｜房間與點將設定'}
+                </h2>
+                <span className="subtitle">
+                  先選擇所屬勢力，再從該勢力全體武將中挑選 <strong>5 名大將</strong> 作為開局主力陣容
+                </span>
+              </div>
+              <div className="selected-counter">
+                已點大將：<strong>{selectedGeneralIds.length} / 5</strong>
+              </div>
+            </div>
+
+            {/* 1. Faction Selector */}
+            <div className="setup-section">
+              <div className="section-heading">一、選擇勢力（共 89 位三國名將）</div>
+              <div className="faction-cards">
+                {(['shu', 'wei', 'wu', 'qun'] as const).map((f) => {
+                  const info = FACTION_DESC[f];
+                  return (
+                    <button
+                      key={f}
+                      className={`faction-card f-${f} ${playerFaction === f ? 'selected' : ''}`}
+                      onClick={() => handleSwitchFaction(f)}
+                    >
+                      <div className="fc-top">
+                        <strong>{info.name}</strong>
+                        <span className="badge">{info.count} 將</span>
+                      </div>
+                      <div className="fc-motto">{info.motto}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Pick 5 Generals from ENTIRE Faction Roster */}
+            <div className="setup-section">
+              <div className="row-between" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
+                <div className="section-heading" style={{ marginBottom: 0 }}>
+                  二、從「{FACTION_DESC[playerFaction].name}」全體武將挑選 5 名大將（點擊選取／取消）
+                </div>
+                <div className="btn-wrap">
+                  <input
+                    placeholder="搜尋武將姓名或稱號…"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    style={{ width: 155 }}
+                  />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as 'total' | 'wu' | 'zhi' | 'tong')}
+                  >
+                    <option value="total">依綜合實力</option>
+                    <option value="wu">依武力高低</option>
+                    <option value="zhi">依智力高低</option>
+                    <option value="tong">依統率高低</option>
+                  </select>
+                  <button
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSelectedGeneralIds(RECOMMENDED_5[playerFaction])}
+                  >
+                    一鍵推薦 5 大將
+                  </button>
+                  <button
+                    className="btn-mini"
+                    onClick={() => setSelectedGeneralIds([])}
+                  >
+                    清空
+                  </button>
+                </div>
+              </div>
+
+              <div className="general-draft-grid">
+                {factionGenerals.map((g) => {
+                  const picked = selectedGeneralIds.includes(g.id);
+                  const disabled = !picked && selectedGeneralIds.length >= 5;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      disabled={disabled}
+                      className={`draft-card tier-${g.priceTier} ${picked ? 'picked' : ''}`}
+                      onClick={() => toggleGeneral(g.id)}
+                    >
+                      <div className="draft-top">
+                        <div>
+                          <strong className="draft-name">{g.name}</strong>
+                          <span className="draft-title">{g.title}</span>
+                        </div>
+                        <span className={`tier-pill t-${g.priceTier}`}>
+                          {picked ? '✓ 已選' : g.priceTier === 'legend' ? '名將' : g.priceTier === 'elite' ? '精銳' : '良將'}
+                        </span>
+                      </div>
+                      <div className="draft-stats">
+                        <span>武<b>{g.stats.wu}</b></span>
+                        <span>統<b>{g.stats.tong}</b></span>
+                        <span>智<b>{g.stats.zhi}</b></span>
+                        <span>政<b>{g.stats.zheng}</b></span>
+                        <span>魅<b>{g.stats.mei}</b></span>
+                      </div>
+                      <div className="draft-strats">
+                        {(g.defaultStratagems || []).slice(0, 3).map((sid) => (
+                          <span key={sid} className="strat-chip">
+                            {STRATAGEM_MAP[sid]?.name || sid}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Battle / Room Settings */}
+            <div className="setup-section">
+              <div className="section-heading">三、戰局規則與房間設定</div>
+              <div className="lobby-grid">
+                <div className="form-group">
+                  <label>房間代碼（6 碼）</label>
+                  <div className="row-inline">
+                    <input
+                      value={roomCode}
+                      maxLength={6}
+                      onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                      className="input-code"
+                    />
+                    <button className="btn-secondary" onClick={() => setRoomCode(generateRoomCode())}>
+                      隨機產生
+                    </button>
+                  </div>
+                </div>
+
+                {mode === 'quick' ? (
+                  <>
+                    <div className="form-group">
+                      <label>對戰人數</label>
+                      <select
+                        value={quickPlayersMode}
+                        onChange={(e) => setQuickPlayersMode(e.target.value as '1v2' | '2v1' | '3p')}
+                      >
+                        <option value="1v2">1 玩家 vs 2 AI</option>
+                        <option value="2v1">2 玩家 vs 1 AI（連線）</option>
+                        <option value="3p">3 玩家連線對戰</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>戰略版圖</label>
+                      <select
+                        value={mapPreset}
+                        onChange={(e) => setMapPreset(e.target.value as QuickMapPreset)}
+                      >
+                        <option value="standard_3k">標準三足鼎立圖（19 據點）</option>
+                        <option value="river_naval">江河水戰圖（多水域與渡口）</option>
+                        <option value="mountain_pass">山地關隘圖（五大關隘）</option>
+                        <option value="full_13_provinces">十三州完整大地圖（25 據點）</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>勝利條件</label>
+                      <select
+                        value={quickVictory}
+                        onChange={(e) => setQuickVictory(e.target.value as QuickVictoryRule)}
+                      >
+                        <option value="unify">霸業統一（佔領全圖或消滅敵對勢力）</option>
+                        <option value="capture_capital_12">12 回合內奪下洛陽／長安</option>
+                        <option value="hold_8_turns">堅守主城 8 回合</option>
+                        <option value="kill_30000">累計殲滅敵軍 30,000 兵</option>
+                      </select>
+                    </div>
+                    <div className="form-group checkbox-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={fairLevel10}
+                          onChange={(e) => setFairLevel10(e.target.checked)}
+                        />
+                        公平競技（全員鎖定 Lv.10，開局即解鎖偏將軍與 T3 特種兵）
+                      </label>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="form-group">
+                      <label>房間人數上限（4～16 人）</label>
+                      <input
+                        type="number"
+                        min={4}
+                        max={16}
+                        value={maxPlayers}
+                        onChange={(e) =>
+                          setMaxPlayers(Math.max(4, Math.min(16, Number(e.target.value))))
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>勝利條件</label>
+                      <select
+                        value={brVictory}
+                        onChange={(e) => setBrVictory(e.target.value as BrVictoryRule)}
+                      >
+                        <option value="hold_capital_5m">佔領洛陽／長安並連續守住 5 分鐘</option>
+                        <option value="score_30m">對局 30 分鐘依總積分結算第一</option>
+                        <option value="last_survivor">最後存活者獲勝</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>連線伺服器（選填，留空即開 AI 房間）</label>
+                      <input
+                        placeholder="ws://localhost:8787"
+                        value={wsUrl}
+                        onChange={(e) => setWsUrl(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group checkbox-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={fillWithAi}
+                          onChange={(e) => setFillWithAi(e.target.checked)}
+                        />
+                        以 AI 補滿剩餘席位
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={newbieProtection}
+                          onChange={(e) => setNewbieProtection(e.target.checked)}
+                        />
+                        前 3 分鐘免戰保護期
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={bountyEnabled}
+                          onChange={(e) => setBountyEnabled(e.target.checked)}
+                        />
+                        討伐懸賞（擊敗第一名軍資 +50%）
+                      </label>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <button
+              className="btn-imperial btn-launch"
+              disabled={selectedGeneralIds.length === 0}
+              onClick={handleLaunch}
+            >
+              點將完畢・率領 {selectedGeneralIds.length} 名大將出征（房間 {roomCode}）
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Stratagem Codex Modal */}
+      {showStratagemCodex && (
+        <div className="modal-overlay" onClick={() => setShowStratagemCodex(false)}>
+          <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>📜 《三國演義》×《三國志》完整計謀與攻伐總覽（共 {STRATAGEMS.length} 計）</h3>
+              <button className="btn-mini" onClick={() => setShowStratagemCodex(false)}>
+                關閉
+              </button>
+            </div>
+            <div className="codex-grid">
+              {STRATAGEMS.map((s) => (
+                <div key={s.id} className="codex-item">
+                  <div className="row-between">
+                    <strong>{s.name}</strong>
+                    <span className="badge">智≥{s.zhiThreshold}｜體{s.staminaCost}｜{s.scope === 'strategic' ? '大地圖' : '戰場'}</span>
+                  </div>
+                  <div className="hint-text" style={{ marginTop: 4 }}>{s.effectDesc}</div>
+                  <div className="codex-sig">★ {s.signatureDesc}</div>
+                </div>
               ))}
             </div>
           </div>
+        </div>
+      )}
 
-          <div className="form-group">
-            <label>房間代碼（6 碼，可自訂或分享給好友）</label>
-            <div className="row-inline">
-              <input
-                value={roomCode}
-                maxLength={6}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                className="input-code"
-              />
-              <button className="btn-secondary" onClick={() => setRoomCode(generateRoomCode())}>
-                重新產生
+      {/* Future Google Login / Quests Placeholder Modal */}
+      {showFutureNotice && (
+        <div className="modal-overlay" onClick={() => setShowFutureNotice(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>{showFutureNotice === 'google' ? '👤 Google 登入（預留模組）' : '📋 任務清單（預留模組）'}</h3>
+              <button className="btn-mini" onClick={() => setShowFutureNotice(null)}>
+                關閉
+              </button>
+            </div>
+            <p style={{ lineHeight: 1.6, color: '#e2d6be' }}>
+              {showFutureNotice === 'google'
+                ? '此處已預留 Google 帳號登入介面與雲端存檔掛載點。未來串接 Firebase / OAuth 後，可同步個人武將庫、官職等級、戰績與跨裝置進度。'
+                : '此處已預留每日／每週任務清單面板。目前遊戲內已支援每位武將的「純數據挑戰任務」（累計攻城 5 次、單挑勝 3 次、計謀命中 10 次、累計殲敵 10,000 兵），未來結合 Google 登入後將可領取跨局獎勵。'}
+            </p>
+            <div className="modal-footer">
+              <button className="btn-primary" onClick={() => setShowFutureNotice(null)}>
+                我知道了
               </button>
             </div>
           </div>
-
-          {mode === 'quick' ? (
-            <>
-              <div className="form-group">
-                <label>對戰人數</label>
-                <select
-                  value={quickPlayersMode}
-                  onChange={(e) => setQuickPlayersMode(e.target.value as '1v2' | '2v1' | '3p')}
-                >
-                  <option value="1v2">1 玩家 vs 2 AI</option>
-                  <option value="2v1">2 玩家 vs 1 AI（連線）</option>
-                  <option value="3p">3 玩家連線對戰</option>
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>戰略版圖</label>
-                <select
-                  value={mapPreset}
-                  onChange={(e) => setMapPreset(e.target.value as QuickMapPreset)}
-                >
-                  <option value="standard_3k">標準三足鼎立圖（19 據點）</option>
-                  <option value="river_naval">江河水戰圖（多水域與渡口）</option>
-                  <option value="mountain_pass">山地關隘圖（五大關隘）</option>
-                  <option value="full_13_provinces">十三州完整大地圖（25 據點）</option>
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>勝利條件</label>
-                <select
-                  value={quickVictory}
-                  onChange={(e) => setQuickVictory(e.target.value as QuickVictoryRule)}
-                >
-                  <option value="unify">霸業統一（佔領全圖或消滅敵對勢力）</option>
-                  <option value="capture_capital_12">12 回合內奪下洛陽／長安</option>
-                  <option value="hold_8_turns">堅守主城 8 回合</option>
-                  <option value="kill_30000">累計殲滅敵軍 30,000 兵</option>
-                </select>
-              </div>
-
-              <div className="form-group checkbox-row">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={fairLevel10}
-                    onChange={(e) => setFairLevel10(e.target.checked)}
-                  />
-                  公平競技（全員鎖定 Lv.10，解鎖偏將軍與中階計謀）
-                </label>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="form-group">
-                <label>房間人數上限（4～16 人）</label>
-                <input
-                  type="number"
-                  min={4}
-                  max={16}
-                  value={maxPlayers}
-                  onChange={(e) => setMaxPlayers(Math.max(4, Math.min(16, Number(e.target.value))))}
-                />
-              </div>
-
-              <div className="form-group">
-                <label>勝利條件</label>
-                <select
-                  value={brVictory}
-                  onChange={(e) => setBrVictory(e.target.value as BrVictoryRule)}
-                >
-                  <option value="hold_capital_5m">佔領洛陽／長安並連續守住 5 分鐘</option>
-                  <option value="score_30m">對局 30 分鐘依總積分結算第一</option>
-                  <option value="last_survivor">最後存活者獲勝</option>
-                </select>
-              </div>
-
-              <div className="form-group checkbox-row">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={fillWithAi}
-                    onChange={(e) => setFillWithAi(e.target.checked)}
-                  />
-                  以 AI 補滿剩餘席位
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={newbieProtection}
-                    onChange={(e) => setNewbieProtection(e.target.checked)}
-                  />
-                  前 3 分鐘免戰保護期（僅可打中立空城與佈防）
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={bountyEnabled}
-                    onChange={(e) => setBountyEnabled(e.target.checked)}
-                  />
-                  討伐懸賞（擊敗領土第一名軍資 +50%）
-                </label>
-              </div>
-            </>
-          )}
-
-          <div className="form-group">
-            <label>多人連線伺服器（選填，留空則直接單機／AI 房間開玩）</label>
-            <input
-              placeholder="例如 ws://localhost:8787"
-              value={wsUrl}
-              onChange={(e) => setWsUrl(e.target.value)}
-            />
-          </div>
         </div>
-
-        <button className="btn-primary btn-launch" onClick={handleLaunch}>
-          進入戰局（房間 {roomCode}）
-        </button>
-      </div>
+      )}
     </div>
   );
 };

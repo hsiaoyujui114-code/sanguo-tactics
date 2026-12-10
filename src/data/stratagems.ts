@@ -1,7 +1,7 @@
 import { StratagemDefinition } from '../types/game';
 
 export const STRATAGEMS: StratagemDefinition[] = [
-  // 門檻 50 (初級)
+  // ===== 門檻 50 (初級) =====
   {
     id: 'taunt',
     name: '挑釁',
@@ -11,8 +11,8 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 2,
     scope: 'battle',
     effectDesc: '強制敵軍下回合攻擊指定單位',
-    signatureGenerals: ['zhangfei'],
-    signatureDesc: '張飛：無視門檻，變十字群體挑釁',
+    signatureGenerals: ['zhangfei', 'xuchu'],
+    signatureDesc: '張飛／許褚：無視門檻，變十字群體挑釁',
   },
   {
     id: 'ambush',
@@ -23,8 +23,8 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 3,
     scope: 'battle',
     effectDesc: '樹林／山地隱身，敵鄰近觸發 130% 傷＋混亂 1 回合',
-    signatureGenerals: ['xiahouyuan', 'jiangwei'],
-    signatureDesc: '夏侯淵／姜維：不耗體、傷 160%',
+    signatureGenerals: ['xiahouyuan', 'jiangwei', 'weiyan'],
+    signatureDesc: '夏侯淵／姜維／魏延：不耗體、傷 160%',
   },
   {
     id: 'slow',
@@ -35,11 +35,47 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 2,
     scope: 'both',
     effectDesc: '目標移速 -50% 持續 2 回合（大地圖行軍時間×1.5）',
-    signatureGenerals: ['haozhao'],
-    signatureDesc: '郝昭：額外降目標士氣 15',
+    signatureGenerals: ['haozhao', 'caoren'],
+    signatureDesc: '郝昭／曹仁：額外降目標士氣 15',
+  },
+  {
+    id: 'arrow_rain',
+    name: '萬箭齊發',
+    zhiThreshold: 50,
+    staminaCost: 8,
+    range: 3,
+    cooldown: 2,
+    scope: 'battle',
+    effectDesc: '對目標及周圍十字敵軍傾瀉箭雨，造成 105% 物理箭傷',
+    signatureGenerals: ['huangzhong', 'taishici', 'xiahouyuan'],
+    signatureDesc: '黃忠／太史慈：傷害 +30% 並無視 20% 地形防禦',
+  },
+  {
+    id: 'goad_morale',
+    name: '激將法',
+    zhiThreshold: 50,
+    staminaCost: 8,
+    range: 0,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '激勵我方全軍士氣 +18，下一次攻擊傷害 +20%',
+    signatureGenerals: ['liubei', 'sunce', 'sunjian'],
+    signatureDesc: '劉備／孫策／孫堅：士氣 +25 且恢復體力 10',
+  },
+  {
+    id: 'escape_gold',
+    name: '金蟬脫殼',
+    zhiThreshold: 50,
+    staminaCost: 8,
+    range: 0,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '立即解除混亂／緩速／連環，並可瞬間後撤 2 格脫離包圍',
+    signatureGenerals: ['zhaoyun', 'caocao'],
+    signatureDesc: '趙雲／曹操：解除負面狀態並立即恢復 15 士氣',
   },
 
-  // 門檻 70 (中級)
+  // ===== 門檻 70 (中級) =====
   {
     id: 'fire',
     name: '火攻／火船',
@@ -49,20 +85,44 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 2,
     scope: 'battle',
     effectDesc: '樹林／平地／水域造成 120% 智傷＋連 2 回合灼燒（每回合 8% 兵）',
-    signatureGenerals: ['zhouyu', 'luxun'],
+    signatureGenerals: ['zhouyu', 'luxun', 'huangyueying'],
     signatureDesc: '周瑜／陸遜：十字範圍、灼燒 3 回合',
   },
   {
     id: 'rockfall',
-    name: '落石',
+    name: '落石／滾木',
     zhiThreshold: 70,
     staminaCost: 12,
     range: 2,
     cooldown: 2,
     scope: 'battle',
     effectDesc: '山地／城牆對低地目標造成 130% 傷＋40% 混亂',
-    signatureGenerals: ['wangping', 'dengai'],
+    signatureGenerals: ['wangping', 'dengai', 'masu'],
     signatureDesc: '王平／鄧艾：無視目標 30% 防禦',
+  },
+  {
+    id: 'poison_mist',
+    name: '毒煙攻（瘴氣）',
+    zhiThreshold: 70,
+    staminaCost: 12,
+    range: 2,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '釋放毒煙造成 100% 智傷＋3 回合中毒灼損（每回合 8% 兵）且降防 20%',
+    signatureGenerals: ['menghuo', 'zhurong', 'jiaxu'],
+    signatureDesc: '孟獲／祝融／賈詡：十字範圍擴散且無視防禦',
+  },
+  {
+    id: 'night_raid',
+    name: '劫營奇襲',
+    zhiThreshold: 70,
+    staminaCost: 12,
+    range: 2,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '夜襲敵陣造成 135% 突襲傷、降敵士氣 15，目標本回合無法反擊',
+    signatureGenerals: ['ganning', 'zhangliao', 'weiyan'],
+    signatureDesc: '甘寧／張遼：傷害 165% 且奪取 150 金',
   },
   {
     id: 'confuse',
@@ -73,8 +133,8 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 3,
     scope: 'battle',
     effectDesc: '目標無法行動 1 回合且防禦 -25%',
-    signatureGenerals: ['guojia'],
-    signatureDesc: '郭嘉：目標受傷害 +20%、識破率 -15%',
+    signatureGenerals: ['guojia', 'fazheng'],
+    signatureDesc: '郭嘉／法正：目標受傷害 +20%、識破率 -15%',
   },
   {
     id: 'false_report',
@@ -85,8 +145,20 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 3,
     scope: 'battle',
     effectDesc: '強制敵軍下回合朝指定反方向移動 2 格',
-    signatureGenerals: ['xunyu'],
-    signatureDesc: '荀彧：可同時指定相鄰 2 隊',
+    signatureGenerals: ['xunyu', 'xunyou'],
+    signatureDesc: '荀彧／荀攸：可同時指定相鄰 2 隊',
+  },
+  {
+    id: 'lure_tiger',
+    name: '調虎離山',
+    zhiThreshold: 70,
+    staminaCost: 12,
+    range: 3,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '將目標強制拉離城牆／山地／樹林 2 格，並降防 20% 持續 2 回合',
+    signatureGenerals: ['fazheng', 'lukang'],
+    signatureDesc: '法正／陸抗：必破目標陣型並降士氣 15',
   },
   {
     id: 'feint_east',
@@ -112,19 +184,55 @@ export const STRATAGEMS: StratagemDefinition[] = [
     signatureGenerals: ['pangtong', 'xushu'],
     signatureDesc: '龐統／徐庶：前線敵將額外體力 -15',
   },
+  {
+    id: 'back_to_water',
+    name: '背水一戰',
+    zhiThreshold: 70,
+    staminaCost: 12,
+    range: 0,
+    cooldown: 4,
+    scope: 'battle',
+    effectDesc: '破釜沉舟：自身士氣直衝 100，防禦 -20% 但攻擊傷害暴增 +45%',
+    signatureGenerals: ['lvbu', 'dianwei', 'zhoutai'],
+    signatureDesc: '呂布／典韋／周泰：免除防禦懲罰並立即恢復 15% 兵力',
+  },
+  {
+    id: 'wait_at_ease',
+    name: '以逸待勞',
+    zhiThreshold: 70,
+    staminaCost: 12,
+    range: 0,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '全軍穩守恢復體力 +20、士氣 +10，敵軍體力 -12',
+    signatureGenerals: ['simayi', 'luxun', 'manchong'],
+    signatureDesc: '司馬懿／陸遜：己方體力恢復 +30',
+  },
 
-  // 門檻 85 (高級)
+  // ===== 門檻 85 (高級) =====
   {
     id: 'water_attack',
-    name: '水攻',
+    name: '水攻（水淹七軍）',
     zhiThreshold: 85,
     staminaCost: 18,
     range: 3,
     cooldown: 3,
     scope: 'battle',
     effectDesc: '水域／低地造成 145% 傷、擊退 1 格、移速 -50% 持續 2 回合',
-    signatureGenerals: ['guanyu'],
+    signatureGenerals: ['guanyu', 'xunyou'],
     signatureDesc: '關羽：無視 50% 識破＋武力額外增傷',
+  },
+  {
+    id: 'fire_camps',
+    name: '火燒連營',
+    zhiThreshold: 85,
+    staminaCost: 18,
+    range: 3,
+    cooldown: 4,
+    scope: 'battle',
+    effectDesc: '對目標與周圍 2 格全部敵軍發動猛烈連營大火（135% 智傷＋3 回合灼燒）',
+    signatureGenerals: ['luxun', 'zhouyu'],
+    signatureDesc: '陸遜／周瑜：樹林地形傷害 ×1.5，降敵士氣 20',
   },
   {
     id: 'chain',
@@ -147,7 +255,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 3,
     scope: 'both',
     effectDesc: '大地圖降敵忠誠 20；戰場令相鄰兩支敵軍互打 1 次',
-    signatureGenerals: ['jiaxu'],
+    signatureGenerals: ['jiaxu', 'zhonghui'],
     signatureDesc: '賈詡：無視免疫、士氣額外 -20',
   },
   {
@@ -159,12 +267,36 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 4,
     scope: 'both',
     effectDesc: '男性敵將忠誠 -25、戰場防禦 -30% 持續 2 回合',
-    signatureGenerals: ['diaochan', 'wangyun'],
-    signatureDesc: '貂蟬／王允：對武力≥85 成功率翻倍',
+    signatureGenerals: ['diaochan', 'wangyun', 'xiaoqiao', 'daqiao'],
+    signatureDesc: '貂蟬／王允／二喬：對武力≥85 成功率翻倍',
+  },
+  {
+    id: 'attack_heart',
+    name: '攻心計（七擒）',
+    zhiThreshold: 85,
+    staminaCost: 18,
+    range: 2,
+    cooldown: 4,
+    scope: 'battle',
+    effectDesc: '瓦解敵軍戰意：敵士氣直降 35，並將敵方 12% 兵力策反歸降我軍',
+    signatureGenerals: ['zhugeliang', 'masu', 'lusu'],
+    signatureDesc: '諸葛亮／馬謖：策反比例提升至 20%',
+  },
+  {
+    id: 'loot_in_fire',
+    name: '趁火打劫',
+    zhiThreshold: 85,
+    staminaCost: 18,
+    range: 2,
+    cooldown: 3,
+    scope: 'battle',
+    effectDesc: '對處於灼燒／混亂／低士氣敵軍造成 170% 毀滅重擊並掠奪 200 金',
+    signatureGenerals: ['caocao', 'ganning', 'dongzhuo'],
+    signatureDesc: '曹操／甘寧：必定暴擊並恢復自身 10 士氣',
   },
   {
     id: 'cut_supply',
-    name: '釜底抽薪',
+    name: '釜底抽薪（火燒烏巢）',
     zhiThreshold: 85,
     staminaCost: 18,
     range: -1,
@@ -183,7 +315,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 4,
     scope: 'battle',
     effectDesc: '3 隊包圍目標時發動：敵士氣直接降 40 且 2 回合無法撤退',
-    signatureGenerals: ['chengyu'],
+    signatureGenerals: ['chengyu', 'sima_yi'],
     signatureDesc: '程昱：僅需 2 隊包圍即觸發',
   },
   {
@@ -210,8 +342,20 @@ export const STRATAGEMS: StratagemDefinition[] = [
     signatureGenerals: ['simayi', 'lumeng'],
     signatureDesc: '司馬懿／呂蒙：突襲首戰全屬性 +25%',
   },
+  {
+    id: 'eight_gates',
+    name: '八門金鎖陣',
+    zhiThreshold: 85,
+    staminaCost: 18,
+    range: 2,
+    cooldown: 4,
+    scope: 'battle',
+    effectDesc: '封鎖目標周圍敵軍移動 1 回合＋全體降防 25%＋受 110% 陣法傷',
+    signatureGenerals: ['caoren', 'xushu', 'zhugeliang'],
+    signatureDesc: '曹仁／徐庶：持續 2 回合且不耗反擊次數',
+  },
 
-  // 門檻 92 (絕學)
+  // ===== 門檻 92 (絕學) =====
   {
     id: 'empty_fort',
     name: '空城計',
@@ -233,8 +377,8 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 5,
     scope: 'battle',
     effectDesc: '改變風向 2 回合，全場火攻傷害×2 並順風自動擴散 2 格',
-    signatureGenerals: ['zhugeliang'],
-    signatureDesc: '諸葛亮：不耗體力、持續 3 回合',
+    signatureGenerals: ['zhugeliang', 'zhangjiao'],
+    signatureDesc: '諸葛亮／張角：不耗體力、持續 3 回合',
   },
   {
     id: 'borrow_arrows',
@@ -284,6 +428,18 @@ export const STRATAGEMS: StratagemDefinition[] = [
     signatureGenerals: ['liubei', 'caocao'],
     signatureDesc: '劉備／曹操：接收兵力不降士氣',
   },
+  {
+    id: 'thunder_sky',
+    name: '呼風喚雷（太平妖術）',
+    zhiThreshold: 92,
+    staminaCost: 25,
+    range: 3,
+    cooldown: 5,
+    scope: 'battle',
+    effectDesc: '召喚天雷轟擊目標與周圍十字敵軍（150% 智傷＋50% 混亂＋降士氣 15）',
+    signatureGenerals: ['zhangjiao', 'zhugeliang'],
+    signatureDesc: '張角／諸葛亮：雨天傷害額外 ×1.4',
+  },
 ];
 
 export const STRATAGEM_MAP: Record<string, StratagemDefinition> = Object.fromEntries(
@@ -300,6 +456,7 @@ export function getMaxStratagemSlots(zhi: number): number {
 export function canLearnStratagem(generalId: string, zhi: number, stratagemId: string): boolean {
   const s = STRATAGEM_MAP[stratagemId];
   if (!s) return false;
-  if (stratagemId === 'taunt' && generalId === 'zhangfei') return true;
+  if (stratagemId === 'taunt' && (generalId === 'zhangfei' || generalId === 'xuchu')) return true;
+  if (s.signatureGenerals.includes(generalId) && zhi >= Math.max(45, s.zhiThreshold - 15)) return true;
   return zhi >= s.zhiThreshold;
 }

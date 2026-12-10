@@ -94,6 +94,7 @@ export function App() {
   const [battle, setBattle] = useState<BattleState | null>(null);
   const [editingPresetNodeId, setEditingPresetNodeId] = useState<string | null>(null);
   const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
+  const [showQuestModal, setShowQuestModal] = useState<boolean>(false);
 
   // March composer state
   const [marchGenId, setMarchGenId] = useState<string>('');
@@ -112,7 +113,11 @@ export function App() {
 
   const handleStartGame = (cfg: RoomConfig) => {
     const initNodes = createMapNodes(cfg.mapPreset, cfg.mode === 'battle_royale', cfg.playerFaction);
-    const initGens = createInitialGenerals(cfg.playerFaction, Boolean(cfg.fairLevel10), false);
+    const initGens = createInitialGenerals(
+      cfg.playerFaction,
+      Boolean(cfg.fairLevel10),
+      cfg.selectedGeneralIds || []
+    );
     const factions: FactionId[] = ['wei', 'shu', 'wu', 'qun'];
 
     const initEcon = {} as Record<FactionId, FactionEconomy>;
@@ -1073,6 +1078,9 @@ export function App() {
               結束回合 ▶
             </button>
           )}
+          <button className="btn-gold-outline btn-sm" onClick={() => setShowQuestModal(true)}>
+            📋 任務清單
+          </button>
           <button className="btn-mini" onClick={() => setConfig(null)}>
             返回大廳
           </button>
@@ -1553,6 +1561,38 @@ export function App() {
           />
         );
       })()}
+
+      {/* Quest List Modal (Reserved for future Google Login sync + current session tasks) */}
+      {showQuestModal && (
+        <div className="modal-overlay" onClick={() => setShowQuestModal(false)}>
+          <div className="modal-card wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>📋 任務清單（本局武將挑戰任務｜Google 帳號雲端任務預留區）</h3>
+              <button className="btn-mini" onClick={() => setShowQuestModal(false)}>
+                關閉
+              </button>
+            </div>
+            <div className="sub-box" style={{ marginBottom: 10 }}>
+              <div className="hint-text">
+                👤 帳號狀態：訪客模式（日後串接 Google 登入後，跨局每日／每週任務與成就將顯示於此並自動存檔）
+              </div>
+            </div>
+            <div className="unit-list">
+              {ownedPlayerGenerals.map((g) => (
+                <div key={g.id} className="unit-row">
+                  <div>
+                    <strong>{g.name}</strong> <span className="badge">Lv.{g.level}</span>
+                    <div className="unit-stats">
+                      攻城 {g.tasks.siegesWon}/5｜單挑勝 {g.tasks.duelsWon}/3｜計謀命中 {g.tasks.stratagemsHit}/10｜殲敵 {g.tasks.troopsKilled}/10,000
+                    </div>
+                  </div>
+                  <span className="hint-text">達成免費升 1 級</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Victory / Defeat Banner */}
       {winnerBanner && (

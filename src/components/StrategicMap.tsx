@@ -23,7 +23,6 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
 }) => {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
-  // Deduplicate edges
   const edges: { a: MapNode; b: MapNode }[] = [];
   const seen = new Set<string>();
   for (const n of nodes) {
@@ -42,12 +41,122 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
     <div className="map-wrapper">
       <svg viewBox="0 0 980 600" className="strategic-svg">
         <defs>
-          <pattern id="gridDots" width="40" height="40" patternUnits="userSpaceOnUse">
-            <circle cx="2" cy="2" r="1" fill="#1e293b" />
+          {/* Warm antique silk-parchment map background */}
+          <radialGradient id="parchmentBg" cx="50%" cy="48%" r="65%">
+            <stop offset="0%" stopColor="#3c3020" />
+            <stop offset="55%" stopColor="#2a2117" />
+            <stop offset="100%" stopColor="#1b150e" />
+          </radialGradient>
+
+          <linearGradient id="riverGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#2c5f7c" stopOpacity="0.45" />
+            <stop offset="50%" stopColor="#3b7ea1" stopOpacity="0.6" />
+            <stop offset="100%" stopColor="#25546e" stopOpacity="0.45" />
+          </linearGradient>
+
+          <linearGradient id="seaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#1e3c4f" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#132938" stopOpacity="0.7" />
+          </linearGradient>
+
+          <pattern id="silkGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+            <path
+              d="M 48 0 L 0 0 0 48"
+              fill="none"
+              stroke="#c9a25e"
+              strokeWidth="0.45"
+              strokeOpacity="0.14"
+            />
           </pattern>
+
+          <filter id="nodeGlow" x="-30%" y="-30%" width="160%" height="160%">
+            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#000" floodOpacity="0.7" />
+          </filter>
         </defs>
-        <rect x="0" y="0" width="980" height="600" fill="#0f172a" />
-        <rect x="0" y="0" width="980" height="600" fill="url(#gridDots)" />
+
+        {/* Base Silk Parchment */}
+        <rect x="0" y="0" width="980" height="600" fill="url(#parchmentBg)" />
+        <rect x="0" y="0" width="980" height="600" fill="url(#silkGrid)" />
+
+        {/* Eastern Sea (東海) */}
+        <path
+          d="M 885 0 C 920 110, 945 210, 930 340 C 920 450, 955 520, 980 600 L 980 0 Z"
+          fill="url(#seaGrad)"
+        />
+        <text x="945" y="290" fill="#7fb4cf" fontSize="14" opacity="0.45" letterSpacing="4">
+          東海
+        </text>
+
+        {/* Yellow River (黃河) */}
+        <path
+          d="M 30 95 C 140 120, 220 150, 320 140 C 440 130, 560 115, 680 130 C 780 145, 860 120, 960 135"
+          fill="none"
+          stroke="url(#riverGrad)"
+          strokeWidth="13"
+          strokeLinecap="round"
+        />
+        <text x="455" y="105" fill="#89bdd6" fontSize="11" opacity="0.5" letterSpacing="3">
+          黃河
+        </text>
+
+        {/* Yangtze River (長江) */}
+        <path
+          d="M 80 480 C 190 475, 290 450, 420 440 C 540 430, 620 410, 740 390 C 830 375, 895 365, 965 385"
+          fill="none"
+          stroke="url(#riverGrad)"
+          strokeWidth="16"
+          strokeLinecap="round"
+        />
+        <text x="530" y="458" fill="#89bdd6" fontSize="11" opacity="0.5" letterSpacing="3">
+          長江
+        </text>
+
+        {/* Ink-Wash Mountain Ranges (秦嶺、巴蜀、太行、南嶺) */}
+        <g fill="#5b4932" opacity="0.34">
+          {/* 秦嶺 / 關中 */}
+          <polygon points="150,245 190,198 230,245" />
+          <polygon points="195,250 240,205 285,250" />
+          <polygon points="255,245 295,212 335,245" />
+          {/* 巴蜀群山 */}
+          <polygon points="55,390 100,335 145,390" />
+          <polygon points="75,455 115,408 155,455" />
+          {/* 太行 / 北方山脈 */}
+          <polygon points="585,95 620,55 655,95" />
+          <polygon points="445,88 480,52 515,88" />
+          {/* 南中群山 */}
+          <polygon points="240,585 280,535 320,585" />
+          <polygon points="335,590 375,548 415,590" />
+        </g>
+
+        {/* Decorative Compass Rose & Map Frame */}
+        <rect
+          x="10"
+          y="10"
+          width="960"
+          height="580"
+          fill="none"
+          stroke="#c9a25e"
+          strokeWidth="1.5"
+          strokeOpacity="0.45"
+          rx="6"
+        />
+        <rect
+          x="16"
+          y="16"
+          width="948"
+          height="568"
+          fill="none"
+          stroke="#c9a25e"
+          strokeWidth="0.6"
+          strokeOpacity="0.25"
+          rx="4"
+        />
+        <g transform="translate(60, 540)" opacity="0.45">
+          <circle cx="0" cy="0" r="22" fill="none" stroke="#c9a25e" strokeWidth="1" />
+          <polygon points="0,-20 4,-4 0,-8 -4,-4" fill="#e2b96f" />
+          <polygon points="0,20 4,4 0,8 -4,4" fill="#8b6f3f" />
+          <text x="0" y="-25" textAnchor="middle" fill="#e2b96f" fontSize="10">北</text>
+        </g>
 
         {/* Roads */}
         {edges.map(({ a, b }) => {
@@ -55,17 +164,27 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
             (a.type === 'pass' && a.owner !== playerFaction && a.owner !== 'neutral') ||
             (b.type === 'pass' && b.owner !== playerFaction && b.owner !== 'neutral');
           return (
-            <line
-              key={`${a.id}-${b.id}`}
-              x1={a.x}
-              y1={a.y}
-              x2={b.x}
-              y2={b.y}
-              stroke={isPassBlocked ? '#ef4444' : '#475569'}
-              strokeWidth={isPassBlocked ? 2.5 : 2}
-              strokeDasharray={isPassBlocked ? '6 4' : undefined}
-              opacity={0.75}
-            />
+            <g key={`${a.id}-${b.id}`}>
+              <line
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#0c0906"
+                strokeWidth={isPassBlocked ? 5 : 4}
+                opacity={0.45}
+              />
+              <line
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke={isPassBlocked ? '#ef4444' : '#d2b47c'}
+                strokeWidth={isPassBlocked ? 2.5 : 2}
+                strokeDasharray={isPassBlocked ? '6 4' : undefined}
+                opacity={0.8}
+              />
+            </g>
           );
         })}
 
@@ -89,17 +208,17 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 y2={to.y}
                 stroke={meta.color}
                 strokeWidth={3}
-                strokeDasharray="4 4"
+                strokeDasharray="5 4"
               />
-              <circle cx={cx} cy={cy} r={10} fill={meta.color} stroke="#fff" strokeWidth={2} />
-              <text x={cx} y={cy - 14} textAnchor="middle" fill="#fff" fontSize="11" fontWeight="bold">
+              <circle cx={cx} cy={cy} r={11} fill={meta.color} stroke="#fef3c7" strokeWidth={2} />
+              <text x={cx} y={cy - 15} textAnchor="middle" fill="#fef3c7" fontSize="11" fontWeight="bold">
                 {m.isFake ? '疑兵' : `${m.troops}`} ({remSec}s)
               </text>
             </g>
           );
         })}
 
-        {/* Nodes */}
+        {/* Map Nodes */}
         {nodes.map((node) => {
           const meta = FACTION_META[node.owner];
           const isSelected = node.id === selectedNodeId;
@@ -112,17 +231,20 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
               key={node.id}
               onClick={() => onSelectNode(node.id)}
               style={{ cursor: 'pointer' }}
+              filter="url(#nodeGlow)"
             >
               {isSelected && (
                 <circle
                   cx={node.x}
                   cy={node.y}
-                  r={r + 7}
+                  r={r + 8}
                   fill="none"
-                  stroke="#facc15"
+                  stroke="#fbbf24"
                   strokeWidth={3}
+                  strokeDasharray="4 2"
                 />
               )}
+
               {node.type === 'pass' ? (
                 <rect
                   x={node.x - r}
@@ -131,28 +253,41 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                   height={r * 1.6}
                   rx={4}
                   fill={meta.bg}
-                  stroke={isSelected ? '#facc15' : meta.border}
+                  stroke={isSelected ? '#fbbf24' : '#e2b96f'}
                   strokeWidth={2.5}
                 />
               ) : node.type === 'ferry' ? (
                 <polygon
                   points={`${node.x},${node.y - r} ${node.x + r},${node.y} ${node.x},${node.y + r} ${node.x - r},${node.y}`}
                   fill={meta.bg}
-                  stroke={isSelected ? '#facc15' : '#38bdf8'}
+                  stroke={isSelected ? '#fbbf24' : '#38bdf8'}
                   strokeWidth={2.5}
                 />
               ) : (
-                <circle
-                  cx={node.x}
-                  cy={node.y}
-                  r={r}
-                  fill={meta.bg}
-                  stroke={isSelected ? '#facc15' : meta.border}
-                  strokeWidth={node.tier === 'capital' ? 3.5 : 2.5}
-                />
+                <>
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r={r}
+                    fill={meta.bg}
+                    stroke={isSelected ? '#fbbf24' : node.tier === 'capital' ? '#e2b96f' : meta.border}
+                    strokeWidth={node.tier === 'capital' ? 3.5 : 2.5}
+                  />
+                  {node.tier === 'capital' && (
+                    <circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={r - 4}
+                      fill="none"
+                      stroke="#fde68a"
+                      strokeWidth={0.8}
+                      strokeOpacity={0.6}
+                    />
+                  )}
+                </>
               )}
 
-              {/* Faction Tag */}
+              {/* Faction Seal */}
               <text
                 x={node.x}
                 y={node.y + 4}
@@ -164,25 +299,38 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 {meta.name}
               </text>
 
-              {/* City Name */}
+              {/* City Name Pill */}
+              <rect
+                x={node.x - 32}
+                y={node.y + r + 3}
+                width={64}
+                height={16}
+                rx={4}
+                fill="#17120c"
+                fillOpacity={0.82}
+                stroke="#c9a25e"
+                strokeOpacity={0.3}
+                strokeWidth={0.8}
+              />
               <text
                 x={node.x}
-                y={node.y + r + 14}
+                y={node.y + r + 15}
                 textAnchor="middle"
-                fill="#f8fafc"
-                fontSize="12"
+                fill="#f5ebd6"
+                fontSize="11"
                 fontWeight="600"
               >
                 {node.name}
               </text>
 
-              {/* Troop / Preset indicator */}
+              {/* Garrison & Badges */}
               <text
                 x={node.x}
                 y={node.y - r - 6}
                 textAnchor="middle"
-                fill="#cbd5e1"
+                fill="#fde68a"
                 fontSize="10"
+                fontWeight="600"
               >
                 {node.owner === playerFaction && node.defensePreset.generalIds.length > 0 ? '🛡' : ''}
                 {node.owner === playerFaction || node.scoutedUntilTurn ? `${totalGarrison}兵` : ''}

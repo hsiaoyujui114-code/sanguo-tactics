@@ -566,6 +566,85 @@ export function castBattleStratagem(
     return state;
   }
 
+  if (stratagemId === 'goad_morale') {
+    caster.stamina -= cost;
+    const isSig = ['liubei', 'sunce', 'sunjian'].includes(caster.generalId);
+    const bonus = isSig ? 25 : 18;
+    for (const u of state.units) {
+      if (u.side === caster.side && u.troops > 0) {
+        changeMorale(u, bonus, state.units);
+        if (isSig) u.stamina = Math.min(u.maxStamina, u.stamina + 10);
+      }
+    }
+    caster.acted = true;
+    caster.cooldowns[stratagemId] = sDef.cooldown;
+    state.logs.push(`【激將法】${caster.generalName} 振奮全軍！我方全體士氣 +${bonus}${isSig ? '、體力 +10' : ''}！`);
+    return state;
+  }
+
+  if (stratagemId === 'escape_gold') {
+    caster.stamina -= cost;
+    caster.status.confusedTurns = 0;
+    caster.status.slowedTurns = 0;
+    caster.status.chainedTurns = 0;
+    const dir = caster.side === 'attacker' ? -1 : 1;
+    for (let step = 0; step < 2; step++) {
+      const nx = caster.x + dir;
+      if (
+        nx >= 0 &&
+        nx < state.gridSize &&
+        state.terrain[caster.y][nx] !== 'wall' &&
+        !state.units.some((u) => u.troops > 0 && u.x === nx && u.y === caster.y)
+      ) {
+        caster.x = nx;
+      }
+    }
+    if (caster.generalId === 'zhaoyun' || caster.generalId === 'caocao') {
+      changeMorale(caster, 15, state.units);
+    }
+    caster.acted = true;
+    caster.cooldowns[stratagemId] = sDef.cooldown;
+    state.logs.push(`【金蟬脫殼】${caster.generalName} 解除控制並靈活撤離 2 格！`);
+    return state;
+  }
+
+  if (stratagemId === 'back_to_water') {
+    caster.stamina -= cost;
+    const isSig = ['lvbu', 'dianwei', 'zhoutai'].includes(caster.generalId);
+    caster.morale = 100;
+    caster.status.kuroActive = true;
+    if (isSig) {
+      const heal = Math.round(caster.maxTroops * 0.15);
+      caster.troops = Math.min(caster.maxTroops, caster.troops + heal);
+    } else {
+      caster.status.defDebuffTurns = 2;
+      caster.status.defDebuffRatio = 0.2;
+    }
+    caster.acted = true;
+    caster.cooldowns[stratagemId] = sDef.cooldown;
+    state.logs.push(`【背水一戰】${caster.generalName} 破釜沉舟！士氣直衝 100，下次攻擊勢不可擋！`);
+    return state;
+  }
+
+  if (stratagemId === 'wait_at_ease') {
+    caster.stamina -= cost;
+    const isSig = ['simayi', 'luxun', 'manchong'].includes(caster.generalId);
+    const rec = isSig ? 30 : 20;
+    for (const u of state.units) {
+      if (u.troops <= 0) continue;
+      if (u.side === caster.side) {
+        u.stamina = Math.min(u.maxStamina, u.stamina + rec);
+        changeMorale(u, 10, state.units);
+      } else {
+        u.stamina = Math.max(0, u.stamina - 12);
+      }
+    }
+    caster.acted = true;
+    caster.cooldowns[stratagemId] = sDef.cooldown;
+    state.logs.push(`【以逸待勞】我軍恢復體力 +${rec}、士氣 +10，敵軍體力 -12！`);
+    return state;
+  }
+
   if (stratagemId === 'reverse_host') {
     const target = state.units.find((u) => u.id === targetId && u.side === caster.side && u.id !== caster.id && u.troops > 0);
     if (!target || target.troops >= target.maxTroops * 0.3) {
@@ -785,6 +864,127 @@ export function castBattleStratagem(
     }
     target.acted = true;
     state.logs.push(`【空城計】${caster.generalName} 鎮定退敵！${target.generalName} 疑懼後撤 2 格並停攻！`);
+  } else if (stratagemId === 'arrow_rain') {
+    const isSig = ['huangzhong', 'taishici', 'xiahouyuan'].includes(caster.generalId);
+    const hitTargets = state.units.filter(
+      (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1
+    );
+    for (const t of hitTargets) {
+      const base = calculatePhysicalDamage(state, caster, t, 0).damage;
+      const dmg = Math.round(base * (isSig ? 1.35 : 1.05));
+      applyTroopDamage(t, dmg, state.logs);
+    }
+    state.logs.push(`【萬箭齊發】${caster.generalName} 箭雨覆蓋 ${hitTargets.map((t) => t.generalName).join('、')}！`);
+  } else if (stratagemId === 'poison_mist') {
+    const isSig = ['menghuo', 'zhurong', 'jiaxu'].includes(caster.generalId);
+    const hitTargets = isSig
+      ? state.units.filter((u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1)
+      : [target];
+    for (const t of hitTargets) {
+      const dmg = Math.round((200 + cStats.zhi * 4.0) * (isSig ? 1.2 : 1.0));
+      applyTroopDamage(t, dmg, state.logs);
+      t.status.burnTurns = Math.max(t.status.burnTurns, 3);
+      t.status.defDebuffTurns = 2;
+      t.status.defDebuffRatio = 0.2;
+    }
+    state.logs.push(`【毒煙攻】瘴氣籠罩 ${hitTargets.map((t) => t.generalName).join('、')}，持續中毒且防禦 -20%！`);
+  } else if (stratagemId === 'night_raid') {
+    const isSig = ['ganning', 'zhangliao', 'weiyan'].includes(caster.generalId);
+    const base = calculatePhysicalDamage(state, caster, target, 2).damage;
+    const dmg = Math.round(base * (isSig ? 1.65 : 1.35));
+    applyTroopDamage(target, dmg, state.logs);
+    changeMorale(target, -15, state.units);
+    target.status.noCounterTurns = 1;
+    state.logs.push(`【劫營奇襲】${caster.generalName} 突襲 ${target.generalName} 造成 ${dmg} 傷並降士氣 15！`);
+  } else if (stratagemId === 'lure_tiger') {
+    const dx = Math.sign(caster.x - target.x);
+    const dy = Math.sign(caster.y - target.y);
+    for (let step = 0; step < 2; step++) {
+      const nx = target.x + dx;
+      const ny = target.y + dy;
+      if (
+        nx >= 0 &&
+        ny >= 0 &&
+        nx < state.gridSize &&
+        ny < state.gridSize &&
+        state.terrain[ny][nx] !== 'wall' &&
+        !state.units.some((u) => u.troops > 0 && u.x === nx && u.y === ny)
+      ) {
+        target.x = nx;
+        target.y = ny;
+      }
+    }
+    target.status.defDebuffTurns = 2;
+    target.status.defDebuffRatio = 0.2;
+    if (caster.generalId === 'fazheng' || caster.generalId === 'lukang') {
+      changeMorale(target, -15, state.units);
+    }
+    state.logs.push(`【調虎離山】${target.generalName} 被誘離原本防禦地形，防禦 -20%！`);
+  } else if (stratagemId === 'fire_camps') {
+    if (state.weather === 'rain' && !hasDunjia) {
+      state.logs.push(`【雨天】大雨滂沱，無法發動火燒連營！`);
+      return state;
+    }
+    const isSig = caster.generalId === 'luxun' || caster.generalId === 'zhouyu';
+    const hitTargets = state.units.filter(
+      (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 2
+    );
+    for (const t of hitTargets) {
+      const tDef = UNIT_MAP[t.unitId];
+      let mult = 1.35 * duduBoost;
+      if (state.terrain[t.y][t.x] === 'forest') mult *= isSig ? 1.5 : 1.3;
+      if (tDef.isFireWeak) mult *= 2.0;
+      if (state.eastWindTurns > 0) mult *= 2.0;
+      const dmg = Math.round((250 + cStats.zhi * 4.8) * mult);
+      applyTroopDamage(t, dmg, state.logs);
+      t.status.burnTurns = Math.max(t.status.burnTurns, 3);
+      if (isSig) changeMorale(t, -20, state.units);
+    }
+    state.logs.push(`【火燒連營】烈焰吞噬 ${hitTargets.map((t) => t.generalName).join('、')} 連營！`);
+  } else if (stratagemId === 'attack_heart') {
+    const isSig = caster.generalId === 'zhugeliang' || caster.generalId === 'masu';
+    changeMorale(target, -35, state.units);
+    const ratio = isSig ? 0.2 : 0.12;
+    const defected = Math.round(target.troops * ratio);
+    applyTroopDamage(target, defected, state.logs);
+    caster.troops = Math.min(caster.maxTroops, caster.troops + defected);
+    state.logs.push(`【攻心計】瓦解 ${target.generalName} 士氣 -35，策反 ${defected} 兵歸降我軍！`);
+  } else if (stratagemId === 'loot_in_fire') {
+    const vulnerable = target.status.burnTurns > 0 || target.status.confusedTurns > 0 || target.morale < 50;
+    const mult = vulnerable ? 1.7 : 1.25;
+    const base = calculatePhysicalDamage(state, caster, target, 0).damage;
+    const dmg = Math.round(base * mult);
+    applyTroopDamage(target, dmg, state.logs);
+    if (caster.generalId === 'caocao' || caster.generalId === 'ganning') {
+      changeMorale(caster, 10, state.units);
+    }
+    state.logs.push(`【趁火打劫】${caster.generalName} 趁亂重創 ${target.generalName} 造成 ${dmg} 傷！`);
+  } else if (stratagemId === 'eight_gates') {
+    const isSig = caster.generalId === 'caoren' || caster.generalId === 'xushu';
+    const hitTargets = state.units.filter(
+      (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1
+    );
+    for (const t of hitTargets) {
+      const dmg = Math.round((210 + cStats.zhi * 3.8) * 1.1);
+      applyTroopDamage(t, dmg, state.logs);
+      t.status.chainedTurns = Math.max(t.status.chainedTurns, isSig ? 2 : 1);
+      t.status.defDebuffTurns = isSig ? 2 : 1;
+      t.status.defDebuffRatio = 0.25;
+    }
+    state.logs.push(`【八門金鎖陣】封鎖 ${hitTargets.map((t) => t.generalName).join('、')} 並降防 25%！`);
+  } else if (stratagemId === 'thunder_sky') {
+    const isSig = caster.generalId === 'zhangjiao' || caster.generalId === 'zhugeliang';
+    const rainMult = isSig && state.weather === 'rain' ? 1.4 : 1.0;
+    const hitTargets = state.units.filter(
+      (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1
+    );
+    for (const t of hitTargets) {
+      const dmg = Math.round((270 + cStats.zhi * 5.0) * 1.5 * rainMult);
+      applyTroopDamage(t, dmg, state.logs);
+      changeMorale(t, -15, state.units);
+      if (Math.random() < 0.5) t.status.confusedTurns = 1;
+    }
+    state.logs.push(`【呼風喚雷】天雷轟落，重創 ${hitTargets.map((t) => t.generalName).join('、')}！`);
   }
 
   caster.status.kuroActive = false;

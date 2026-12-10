@@ -339,6 +339,7 @@ export interface RoomConfig {
   maxPlayers: number;
   fillWithAi: boolean;
   playerFaction: Exclude<FactionId, 'neutral'>;
+  selectedGeneralIds: string[]; // 開局自選 5 名大將
   // Quick mode options
   quickPlayersMode?: '1v2' | '2v1' | '3p';
   fairLevel10?: boolean;
