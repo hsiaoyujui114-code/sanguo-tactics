@@ -1,0 +1,448 @@
+import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
+import { TERRAIN_INFO, UNIT_MAP } from '../data/units';
+import {
+  BattleState,
+  BattleUnit,
+  FormationId,
+  GeneralStats,
+  TerrainType,
+  UnitCategory,
+} from '../types/game';
+
+export function manhattan(x1: number, y1: number, x2: number, y2: number): number {
+  return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+}
+
+export function getEffectiveStats(unit: BattleUnit, allUnits: BattleUnit[]): GeneralStats {
+  const s: GeneralStats = { ...unit.stats };
+  // Equipment bonuses
+  for (const eqId of [unit.equipment.weapon, unit.equipment.horse, unit.equipment.book]) {
+    if (!eqId) continue;
+    const eq = EQUIPMENT_MAP[eqId];
+    if (!eq) continue;
+    if (eq.statBonus.wu) s.wu += eq.statBonus.wu;
+    if (eq.statBonus.tong) s.tong += eq.statBonus.tong;
+    if (eq.statBonus.zhi) s.zhi += eq.statBonus.zhi;
+    if (eq.statBonus.zheng) s.zheng += eq.statBonus.zheng;
+    if (eq.statBonus.mei) s.mei += eq.statBonus.mei;
+  }
+
+  // Active bonds among living allies on battlefield
+  const allyIds = new Set(
+    allUnits.filter((u) => u.side === unit.side && u.troops > 0).map((u) => u.generalId)
+  );
+  for (const bond of GENERAL_BONDS) {
+    if (!bond.generalIds.includes(unit.generalId)) continue;
+    const present = bond.generalIds.filter((id) => allyIds.has(id)).length;
+    if (present >= bond.minCount) {
+      if (bond.id === 'five_tigers') s.wu += 8;
+      if (bond.id === 'wolong_fengchu') s.zhi += 8;
+      if (bond.id === 'five_wei') s.tong += 8;
+    }
+  }
+
+  // Fatigue tier stat scaling
+  const stamPct = unit.maxStamina > 0 ? unit.stamina / unit.maxStamina : 0;
+  if (stamPct < 0.4 && stamPct > 0) {
+    s.wu = Math.round(s.wu * 0.65);
+    s.tong = Math.round(s.tong * 0.65);
+    s.zhi = Math.round(s.zhi * 0.65);
+  } else if (stamPct < 0.8 && stamPct >= 0.4) {
+    s.wu = Math.round(s.wu * 0.85);
+    s.tong = Math.round(s.tong * 0.85);
+    s.zhi = Math.round(s.zhi * 0.85);
+  }
+
+  return s;
+}
+
+export function hasActiveBond(unit: BattleUnit, allUnits: BattleUnit[], bondId: string): boolean {
+  const bond = GENERAL_BONDS.find((b) => b.id === bondId);
+  if (!bond || !bond.generalIds.includes(unit.generalId)) return false;
+  const allyIds = new Set(
+    allUnits.filter((u) => u.side === unit.side && u.troops > 0).map((u) => u.generalId)
+  );
+  return bond.generalIds.filter((id) => allyIds.has(id)).length >= bond.minCount;
+}
+
+export function getStaminaDamageFactor(unit: BattleUnit): number {
+  const pct = unit.maxStamina > 0 ? unit.stamina / unit.maxStamina : 0;
+  if (pct >= 0.8) return 1.05;
+  if (pct >= 0.4) return 0.85;
+  if (pct > 0) return 0.65;
+  return 0.5;
+}
+
+export function getMoraleAttackFactor(unit: BattleUnit): number {
+  if (unit.morale >= 80) return 1.1;
+  return 1.0;
+}
+
+export function getMoraleDefenseFactor(unit: BattleUnit): number {
+  if (unit.morale < 30 && unit.unitId !== 't3_qingzhou') return 0.8;
+  return 1.0;
+}
+
+export function getCounterMultiplier(
+  atkCat: UnitCategory,
+  defCat: UnitCategory,
+  atkUnitId: string,
+  defUnitId: string
+): number {
+  let mult = 1.0;
+  // 騎兵 > 弓兵 > 步兵 > 騎兵
+  if (
+    (atkCat === 'cavalry' && defCat === 'archer') ||
+    (atkCat === 'archer' && defCat === 'infantry') ||
+    (atkCat === 'infantry' && defCat === 'cavalry')
+  ) {
+    mult *= 1.25;
+  } else if (
+    (atkCat === 'archer' && defCat === 'cavalry') ||
+    (atkCat === 'infantry' && defCat === 'archer') ||
+    (atkCat === 'cavalry' && defCat === 'infantry')
+  ) {
+    mult *= 0.85;
+  }
+
+  // 騎兵打攻城器械 ×1.40
+  if (atkCat === 'cavalry' && defCat === 'siege') {
+    mult *= 1.4;
+  }
+
+  // 反騎兵加成
+  const atkDef = UNIT_MAP[atkUnitId];
+  if (defCat === 'cavalry' && atkDef?.antiCavBonus) {
+    mult *= 1 + atkDef.antiCavBonus;
+  }
+
+  // 藤甲兵／象兵 物理傷 ×0.50
+  const defDef = UNIT_MAP[defUnitId];
+  if (defDef?.physicalResist) {
+    mult *= defDef.physicalResist;
+  }
+
+  return mult;
+}
+
+export function getFormationAttackMult(
+  formation: FormationId,
+  category: UnitCategory,
+  hasSunzi: boolean,
+  isFlanking: boolean
+): number {
+  const boost = hasSunzi ? 1.5 : 1.0;
+  if (formation === 'fengshi' && category === 'cavalry') return 1 + 0.25 * boost;
+  if (formation === 'heyi' && isFlanking) return 1 + 0.2 * boost;
+  if (formation === 'changshe') return 0.9;
+  return 1.0;
+}
+
+export function getFormationDefenseMult(
+  formation: FormationId,
+  category: UnitCategory,
+  hasSunzi: boolean
+): number {
+  const boost = hasSunzi ? 1.5 : 1.0;
+  if (formation === 'yulin' && category === 'infantry') return 1 + 0.2 * boost;
+  if (formation === 'fangyuan') return 1 + 0.3 * boost;
+  if (formation === 'changshe') return 0.9;
+  if (formation === 'fengshi') return 0.85;
+  return 1.0;
+}
+
+export function getUnitMoveRange(unit: BattleUnit): number {
+  const uDef = UNIT_MAP[unit.unitId];
+  if (!uDef) return 3;
+  let move = uDef.move;
+  if (unit.formation === 'changshe') move += 2;
+  if (unit.formation === 'fangyuan') move -= 1;
+  if (unit.equipment.horse) {
+    move += EQUIPMENT_MAP[unit.equipment.horse]?.moveBonus || 0;
+  }
+  const stamPct = unit.maxStamina > 0 ? unit.stamina / unit.maxStamina : 0;
+  if (stamPct < 0.4) move -= 2;
+  else if (stamPct < 0.8) move -= 1;
+
+  if (unit.status.slowedTurns > 0) move = Math.max(1, Math.floor(move * 0.5));
+  if (unit.status.chainedTurns > 0) return 0;
+  return Math.max(1, move);
+}
+
+export function getUnitAttackRange(unit: BattleUnit, terrain: TerrainType): { min: number; max: number } {
+  const uDef = UNIT_MAP[unit.unitId];
+  if (!uDef) return { min: 1, max: 1 };
+  let max = uDef.rangeMax;
+  if (uDef.category === 'archer' && unit.formation === 'yanxing') max += 1;
+  if (uDef.category === 'archer' && terrain === 'wall' && unit.side === 'defender') max += 1;
+  return { min: uDef.rangeMin, max };
+}
+
+export function getTileMoveCost(
+  terrain: TerrainType,
+  unit: BattleUnit,
+  gateBreached: boolean
+): number {
+  const uDef = UNIT_MAP[unit.unitId];
+  if (!uDef) return 1;
+  if (terrain === 'wall') {
+    if (unit.side === 'defender' || uDef.category === 'siege') return 1;
+    if (gateBreached) return 1;
+    return 99;
+  }
+  if (terrain === 'water') {
+    return uDef.category === 'navy' ? 1 : 3;
+  }
+  if (terrain === 'forest') {
+    return uDef.isWudang ? 1 : 2;
+  }
+  if (terrain === 'mountain') {
+    if (uDef.isWudang) return 1;
+    if (uDef.category === 'cavalry') return 3;
+    return 2;
+  }
+  return 1;
+}
+
+export function getReachableTiles(state: BattleState, unit: BattleUnit): Set<string> {
+  const maxMove = getUnitMoveRange(unit);
+  const reachable = new Set<string>();
+  if (maxMove <= 0 || unit.status.confusedTurns > 0 || unit.status.chainedTurns > 0) {
+    return reachable;
+  }
+
+  const gateBreached = state.gateHp <= 0;
+  const distMap = new Map<string, number>();
+  const queue: { x: number; y: number; cost: number }[] = [{ x: unit.x, y: unit.y, cost: 0 }];
+  distMap.set(`${unit.x},${unit.y}`, 0);
+
+  const occupiedByEnemy = new Set<string>();
+  const occupiedByAny = new Set<string>();
+  for (const u of state.units) {
+    if (u.troops <= 0 || u.id === unit.id) continue;
+    occupiedByAny.add(`${u.x},${u.y}`);
+    if (u.side !== unit.side && !u.status.hidden) {
+      occupiedByEnemy.add(`${u.x},${u.y}`);
+    }
+  }
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  while (queue.length > 0) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const cur = queue.shift()!;
+    for (const [dx, dy] of dirs) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx < 0 || ny < 0 || nx >= state.gridSize || ny >= state.gridSize) continue;
+      const key = `${nx},${ny}`;
+      if (occupiedByEnemy.has(key)) continue;
+
+      const stepCost = getTileMoveCost(state.terrain[ny][nx], unit, gateBreached);
+      if (stepCost >= 99) continue;
+      const nextCost = cur.cost + stepCost;
+      if (nextCost > maxMove) continue;
+
+      const prevBest = distMap.get(key);
+      if (prevBest === undefined || nextCost < prevBest) {
+        distMap.set(key, nextCost);
+        if (!occupiedByAny.has(key)) {
+          reachable.add(key);
+        }
+        // Check enemy ZoC unless 錐行陣
+        const adjacentToEnemy =
+          unit.formation !== 'zhuixing' &&
+          dirs.some(([ex, ey]) => occupiedByEnemy.has(`${nx + ex},${ny + ey}`));
+        if (!adjacentToEnemy) {
+          queue.push({ x: nx, y: ny, cost: nextCost });
+        }
+      }
+    }
+  }
+  return reachable;
+}
+
+export function calculatePhysicalDamage(
+  state: BattleState,
+  attacker: BattleUnit,
+  defender: BattleUnit,
+  movedTiles = 0
+): { damage: number; isCrit: boolean } {
+  const atkDef = UNIT_MAP[attacker.unitId];
+  const defDef = UNIT_MAP[defender.unitId];
+  const atkStats = getEffectiveStats(attacker, state.units);
+  const defStats = getEffectiveStats(defender, state.units);
+  const atkTerrain = state.terrain[attacker.y][attacker.x];
+  const defTerrain = state.terrain[defender.y][defender.x];
+
+  // Terrain defense bonus
+  let terrainDefBonus = TERRAIN_INFO[defTerrain].defBonus;
+  if (defTerrain === 'water' && defDef.category === 'navy') {
+    terrainDefBonus = 0.3;
+  }
+
+  // Armor ignore (強弩兵, 先登死士, 丈八蛇矛, 青釭劍)
+  let ignoreDef = atkDef.ignoreDefRatio || 0;
+  if (attacker.equipment.weapon === 'zhangba' || attacker.equipment.weapon === 'qinggang') {
+    ignoreDef = Math.min(0.6, ignoreDef + 0.25);
+  }
+
+  // Defender defense debuff
+  const defDebuff = defender.status.defDebuffTurns > 0 ? defender.status.defDebuffRatio : 0;
+
+  // Flanking check (2+ attackers adjacent to defender)
+  const adjacentAllies = state.units.filter(
+    (u) =>
+      u.side === attacker.side &&
+      u.troops > 0 &&
+      manhattan(u.x, u.y, defender.x, defender.y) === 1
+  ).length;
+  const isFlanking = adjacentAllies >= 2;
+
+  const atkFormationMult = getFormationAttackMult(
+    attacker.formation,
+    atkDef.category,
+    attacker.equipment.book === 'sunzi',
+    isFlanking
+  );
+  const defFormationMult = getFormationDefenseMult(
+    defender.formation,
+    defDef.category,
+    defender.equipment.book === 'sunzi'
+  );
+
+  // Core GDD Formula:
+  // (兵力^0.75 × 兵種基礎攻 × (1 + (統率×0.6 + 武力×0.4)/100))
+  // / (防禦方兵種基礎防 × (1 + 防禦方統率/100) × (1 + 地形防禦加成))
+  const numerator =
+    Math.pow(Math.max(1, attacker.troops), 0.75) *
+    atkDef.atk *
+    (1 + (atkStats.tong * 0.6 + atkStats.wu * 0.4) / 100);
+
+  let effectiveDef =
+    defDef.def *
+    (1 + defStats.tong / 100) *
+    (1 + terrainDefBonus) *
+    defFormationMult *
+    getMoraleDefenseFactor(defender) *
+    Math.max(0.3, 1 - ignoreDef - defDebuff);
+
+  // 陷陣營 <50% HP def +25%
+  if (defender.unitId === 't3_xianzhen' && defender.troops < defender.maxTroops * 0.5) {
+    effectiveDef *= 1.25;
+  }
+
+  let raw = (numerator / Math.max(10, effectiveDef)) * 22;
+
+  // Counter multiplier
+  raw *= getCounterMultiplier(atkDef.category, defDef.category, attacker.unitId, defender.unitId);
+
+  // Formation, stamina, morale
+  raw *= atkFormationMult;
+  raw *= getStaminaDamageFactor(attacker);
+  raw *= getMoraleAttackFactor(attacker);
+
+  // Water modifiers
+  if (atkTerrain === 'water') {
+    raw *= atkDef.category === 'navy' ? 1.3 : 0.8;
+  } else if (atkDef.category === 'navy') {
+    raw *= 0.85;
+  }
+
+  // High ground +15%
+  if (atkTerrain === 'mountain' && defTerrain !== 'mountain') {
+    raw *= 1.15;
+  }
+
+  // Short bow melee penalty -30%
+  const dist = manhattan(attacker.x, attacker.y, defender.x, defender.y);
+  if (attacker.unitId === 't1_short_bow' && dist === 1) {
+    raw *= 0.7;
+  }
+
+  // 重裝鐵騎 charge +8% per tile
+  if (attacker.unitId === 't2_iron_cav' && movedTiles > 0) {
+    raw *= 1 + movedTiles * 0.08;
+  }
+
+  // 絕影 ranged -25%
+  if (defender.equipment.horse === 'jueying' && dist > 1) {
+    raw *= 0.75;
+  }
+
+  // 桃園三結義 flanking +15%
+  if (isFlanking && hasActiveBond(attacker, state.units, 'taoyuan')) {
+    raw *= 1.15;
+  }
+
+  // 郭嘉 confusion vulnerability +20%
+  if (defender.status.confusedTurns > 0) {
+    raw *= 1.1;
+  }
+
+  // Crit chance
+  let critChance = attacker.stamina / attacker.maxStamina >= 0.8 ? 0.1 : 0.05;
+  if (atkDef.isWudang) critChance += 0.2;
+  if (attacker.status.kuroActive && attacker.generalId === 'huanggai') critChance = 1.0;
+
+  const isCrit = Math.random() < critChance;
+  if (isCrit) raw *= 1.4;
+
+  // 草船借箭 mitigation vs archer
+  if (defender.status.caochuanActive && (atkDef.category === 'archer' || dist > 1)) {
+    raw *= 0.2;
+  }
+
+  return { damage: Math.max(15, Math.round(raw)), isCrit };
+}
+
+export function calculateStratagemChance(
+  caster: BattleUnit,
+  target: BattleUnit,
+  allUnits: BattleUnit[],
+  stratagemId: string
+): { successRate: number; seeThroughRate: number } {
+  const cStats = getEffectiveStats(caster, allUnits);
+  const tStats = getEffectiveStats(target, allUnits);
+
+  // 計謀基礎成功率 = clamp(10%, 95%, 50% + (施法者智力 - 目標智力) × 1.5%)
+  let successRate = Math.min(0.95, Math.max(0.1, 0.5 + (cStats.zhi - tStats.zhi) * 0.015));
+
+  // Signature bonuses
+  if (stratagemId === 'empty_fort' && caster.generalId === 'zhugeliang') {
+    successRate = Math.min(0.98, successRate + 0.3);
+  }
+  if (
+    stratagemId === 'beauty_trap' &&
+    (caster.generalId === 'diaochan' || caster.generalId === 'wangyun') &&
+    tStats.wu >= 85
+  ) {
+    successRate = Math.min(0.98, successRate * 2);
+  }
+  if (caster.status.kuroActive) {
+    return { successRate: 1.0, seeThroughRate: 0 };
+  }
+
+  // 識破機率 = max(0%, (目標智力 - 施法者智力) × 1.2%)
+  let seeThroughRate = Math.max(0, (tStats.zhi - cStats.zhi) * 0.012);
+  if (target.generalId === 'simayi') seeThroughRate += 0.25;
+  if (target.formation === 'bagua') seeThroughRate += 0.25;
+  if (target.formation === 'fangyuan') seeThroughRate += 0.15;
+  if (target.equipment.book === 'mengde') seeThroughRate += 0.15;
+  if (caster.generalId === 'guojia' && stratagemId === 'confuse') {
+    seeThroughRate = Math.max(0, seeThroughRate - 0.15);
+  }
+  if (caster.generalId === 'guanyu' && stratagemId === 'water_attack') {
+    seeThroughRate *= 0.5;
+  }
+
+  return {
+    successRate,
+    seeThroughRate: Math.min(0.85, seeThroughRate),
+  };
+}
