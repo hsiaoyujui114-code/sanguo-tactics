@@ -35,7 +35,15 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
     node.defensePreset.generalIds[0] || null
   );
 
+  // 攻城戰 10×10、牆列 x=6；野戰 8×8、無牆（與 battleEngine 的 isSiege 判定一致）
+  const isSiege = node.type === 'city' || node.type === 'pass';
+  const gridSize = isSiege ? 10 : 8;
+  const wallCol = 6;
+
   const toggleGeneral = (gid: string) => {
+    if (preset.generalIds.includes(gid) && placingGenId === gid) {
+      setPlacingGenId(null);
+    }
     setPreset((p) => {
       if (p.generalIds.includes(gid)) {
         return {
@@ -54,6 +62,9 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
 
   const setPosition = (x: number, y: number) => {
     if (!placingGenId) return;
+    // 牆格不可擺放；已有其他武將的格子也不可擺放
+    if (isSiege && x === wallCol) return;
+    if (preset.gridPositions.some((gp) => gp.x === x && gp.y === y && gp.generalId !== placingGenId)) return;
     setPreset((p) => {
       const rest = p.gridPositions.filter((gp) => gp.generalId !== placingGenId);
       return {
@@ -133,7 +144,7 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
               onChange={(e) => setPreset({ ...preset, maxTroops: Number(e.target.value) })}
             />
 
-            <div className="section-label">4. AI 作戰風格</div>
+            <div className="section-label">3. AI 作戰風格</div>
             <select
               value={preset.aiPolicy}
               onChange={(e) => setPreset({ ...preset, aiPolicy: e.target.value as AiPolicy })}
@@ -144,7 +155,7 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
               <option value="retreat_30">保全實力（守軍兵力低於 30% 自動撤退保兵）</option>
             </select>
 
-            <div className="section-label">6. 單挑開關</div>
+            <div className="section-label">4. 單挑開關</div>
             <label className="check-item">
               <input
                 type="checkbox"
@@ -156,7 +167,7 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
           </div>
 
           <div className="preset-col">
-            <div className="section-label">3. 棋盤初始站位（點選武將後點選右方 10×10 守軍區域）</div>
+            <div className="section-label">5. 棋盤初始站位（點選武將後點選右方 {gridSize}×{gridSize} 守軍區域）</div>
             <div className="btn-wrap">
               {preset.generalIds.map((gid) => {
                 const g = ownedGenerals.find((x) => x.id === gid);
@@ -172,8 +183,8 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
               })}
             </div>
             <div className="mini-grid">
-              {Array.from({ length: 10 }).map((_, y) =>
-                Array.from({ length: 10 }).map((__, x) => {
+              {Array.from({ length: gridSize }).map((_, y) =>
+                Array.from({ length: gridSize }).map((__, x) => {
                   const placed = preset.gridPositions.find((gp) => gp.x === x && gp.y === y);
                   const gName = placed
                     ? ownedGenerals.find((g) => g.id === placed.generalId)?.name.slice(0, 1)
@@ -181,18 +192,18 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
                   return (
                     <button
                       key={`${x}-${y}`}
-                      className={`mini-cell ${x === 6 ? 'is-wall' : ''} ${placed ? 'has-gen' : ''}`}
+                      className={`mini-cell ${isSiege && x === wallCol ? 'is-wall' : ''} ${placed ? 'has-gen' : ''}`}
                       onClick={() => setPosition(x, y)}
                       title={`(${x}, ${y})`}
                     >
-                      {gName || (x === 6 ? '牆' : '')}
+                      {gName || (isSiege && x === wallCol ? '牆' : '')}
                     </button>
                   );
                 })
               )}
             </div>
 
-            <div className="section-label">5. 條件式計謀觸發（最多 3 條）</div>
+            <div className="section-label">6. 條件式計謀觸發（最多 3 條）</div>
             {preset.stratagemTriggers.map((tr, i) => (
               <div key={i} className="trigger-row">
                 <span>IF</span>

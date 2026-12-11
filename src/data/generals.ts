@@ -26,7 +26,7 @@ export const GENERAL_SEEDS: GeneralSeed[] = [
   { id: 'dianwei', name: '典韋', title: '古之惡來', faction: 'wei', primaryStat: 'wu', stats: { wu: 96, tong: 74, zhi: 40, zheng: 32, mei: 65 }, priceTier: 'legend', defaultStratagems: ['back_to_water'] },
   { id: 'xuchu', name: '許褚', title: '虎癡仲康', faction: 'wei', primaryStat: 'wu', stats: { wu: 96, tong: 76, zhi: 42, zheng: 34, mei: 68 }, priceTier: 'legend', defaultStratagems: ['taunt'] },
   { id: 'caoren', name: '曹仁', title: '鐵壁大司馬', faction: 'wei', primaryStat: 'tong', stats: { wu: 86, tong: 92, zhi: 74, zheng: 68, mei: 78 }, priceTier: 'legend', defaultStratagems: ['eight_gates', 'slow'] },
-  { id: 'xuhuang', name: '徐晃', title: '周亞夫之風', faction: 'wei', primaryStat: 'tong', stats: { wu: 90, tong: 89, zhi: 72, zheng: 60, mei: 75 }, priceTier: 'elite', defaultStratagems: ['ambush', 'slow'] },
+  { id: 'xuhuang', name: '徐晃', title: '周亞夫之風', faction: 'wei', primaryStat: 'wu', stats: { wu: 90, tong: 89, zhi: 72, zheng: 60, mei: 75 }, priceTier: 'elite', defaultStratagems: ['ambush', 'slow'] },
   { id: 'zhanghe', name: '張郃', title: '巧變名將', faction: 'wei', primaryStat: 'tong', stats: { wu: 89, tong: 89, zhi: 76, zheng: 65, mei: 76 }, priceTier: 'elite', defaultStratagems: ['ambush', 'lure_tiger'] },
   { id: 'yujin', name: '于禁', title: '毅重將軍', faction: 'wei', primaryStat: 'tong', stats: { wu: 80, tong: 86, zhi: 70, zheng: 66, mei: 62 }, priceTier: 'common', defaultStratagems: ['slow', 'wait_at_ease'] },
   { id: 'lejin', name: '樂進', title: '先登猛將', faction: 'wei', primaryStat: 'wu', stats: { wu: 84, tong: 82, zhi: 60, zheng: 55, mei: 70 }, isStarter: true, priceTier: 'common', defaultStratagems: ['taunt', 'ambush'] },
@@ -40,7 +40,7 @@ export const GENERAL_SEEDS: GeneralSeed[] = [
   { id: 'manchong', name: '滿寵', title: '江淮防線', faction: 'wei', primaryStat: 'zheng', stats: { wu: 68, tong: 84, zhi: 84, zheng: 86, mei: 74 }, priceTier: 'common', defaultStratagems: ['wait_at_ease', 'fire', 'slow'] },
   { id: 'zhonghui', name: '鍾會', title: '伐蜀統帥', faction: 'wei', primaryStat: 'zhi', stats: { wu: 62, tong: 82, zhi: 91, zheng: 84, mei: 70 }, priceTier: 'elite', defaultStratagems: ['sow_discord', 'confuse', 'fire', 'false_report'] },
 
-  // ===================== 蜀 Shu (22名) =====================
+  // ===================== 蜀 Shu (23名) =====================
   { id: 'liubei', name: '劉備', title: '漢昭烈帝', faction: 'shu', primaryStat: 'mei', stats: { wu: 76, tong: 84, zhi: 78, zheng: 82, mei: 99 }, priceTier: 'legend', defaultStratagems: ['goad_morale', 'reverse_host'] },
   { id: 'guanyu', name: '關羽', title: '武聖雲長', faction: 'shu', primaryStat: 'wu', stats: { wu: 97, tong: 95, zhi: 85, zheng: 68, mei: 93 }, priceTier: 'legend', defaultStratagems: ['water_attack', 'taunt', 'ambush'] },
   { id: 'zhangfei', name: '張飛', title: '萬人敵益德', faction: 'shu', primaryStat: 'wu', stats: { wu: 98, tong: 88, zhi: 45, zheng: 38, mei: 75 }, priceTier: 'legend', defaultStratagems: ['taunt'] },
@@ -92,7 +92,7 @@ export const GENERAL_SEEDS: GeneralSeed[] = [
   { id: 'lvbu', name: '呂布', title: '飛將軍奉先', faction: 'qun', primaryStat: 'wu', stats: { wu: 100, tong: 90, zhi: 35, zheng: 25, mei: 55 }, priceTier: 'legend', defaultStratagems: ['back_to_water'] },
   { id: 'diaochan', name: '貂蟬', title: '閉月連環', faction: 'qun', primaryStat: 'mei', stats: { wu: 32, tong: 45, zhi: 86, zheng: 70, mei: 100 }, priceTier: 'legend', defaultStratagems: ['beauty_trap', 'sow_discord', 'confuse'] },
   { id: 'jiaxu', name: '賈詡', title: '毒士文和', faction: 'qun', primaryStat: 'zhi', stats: { wu: 48, tong: 84, zhi: 96, zheng: 84, mei: 62 }, priceTier: 'legend', defaultStratagems: ['sow_discord', 'poison_mist', 'confuse', 'ten_ambush'] },
-  { id: 'zhangjiao', name: '張角', title: '大賢良師', faction: 'qun', primaryStat: 'zhi', stats: { wu: 52, tong: 82, zhi: 92, zheng: 74, mei: 94 }, priceTier: 'legend', defaultStratagems: ['thunder_sky', 'east_wind', 'confuse', 'fire'] },
+  { id: 'zhangjiao', name: '張角', title: '大賢良師', faction: 'qun', primaryStat: 'mei', stats: { wu: 52, tong: 82, zhi: 92, zheng: 74, mei: 94 }, priceTier: 'legend', defaultStratagems: ['thunder_sky', 'east_wind', 'confuse', 'fire'] },
   { id: 'yuanshao', name: '袁紹', title: '四世三公', faction: 'qun', primaryStat: 'mei', stats: { wu: 70, tong: 84, zhi: 72, zheng: 80, mei: 90 }, priceTier: 'elite', defaultStratagems: ['goad_morale', 'slow'] },
   { id: 'yanliang', name: '顏良', title: '河北上將', faction: 'qun', primaryStat: 'wu', stats: { wu: 94, tong: 82, zhi: 48, zheng: 40, mei: 68 }, priceTier: 'legend', defaultStratagems: ['back_to_water'] },
   { id: 'wenchou', name: '文醜', title: '河北名將', faction: 'qun', primaryStat: 'wu', stats: { wu: 93, tong: 80, zhi: 50, zheng: 42, mei: 68 }, priceTier: 'legend', defaultStratagems: ['arrow_rain'] },
@@ -104,13 +104,19 @@ export const GENERAL_SEEDS: GeneralSeed[] = [
   { id: 'jiling', name: '紀靈', title: '三尖兩刃刀', faction: 'qun', primaryStat: 'wu', stats: { wu: 82, tong: 76, zhi: 54, zheng: 48, mei: 64 }, isStarter: true, priceTier: 'common', defaultStratagems: ['taunt'] },
   { id: 'gongsunzan', name: '公孫瓚', title: '白馬將軍', faction: 'qun', primaryStat: 'tong', stats: { wu: 85, tong: 86, zhi: 66, zheng: 60, mei: 78 }, priceTier: 'elite', defaultStratagems: ['arrow_rain', 'goad_morale'] },
   { id: 'mateng', name: '馬騰', title: '西涼太守', faction: 'qun', primaryStat: 'tong', stats: { wu: 84, tong: 85, zhi: 62, zheng: 64, mei: 82 }, priceTier: 'elite', defaultStratagems: ['goad_morale', 'ambush'] },
-  { id: 'menghuo', name: '孟獲', title: '南蠻王', faction: 'qun', primaryStat: 'wu', stats: { wu: 88, tong: 82, zhi: 52, zheng: 45, mei: 82 }, priceTier: 'elite', defaultStratagems: ['poison_mist'] },
-  { id: 'zhurong', name: '祝融', title: '火神後裔', faction: 'qun', primaryStat: 'wu', stats: { wu: 87, tong: 78, zhi: 64, zheng: 48, mei: 84 }, priceTier: 'elite', defaultStratagems: ['poison_mist', 'fire'] },
+  { id: 'menghuo', name: '孟獲', title: '南蠻王', faction: 'nanman', primaryStat: 'wu', stats: { wu: 88, tong: 82, zhi: 52, zheng: 45, mei: 82 }, priceTier: 'elite', defaultStratagems: ['poison_mist'] },
+  { id: 'zhurong', name: '祝融', title: '火神後裔', faction: 'nanman', primaryStat: 'wu', stats: { wu: 87, tong: 78, zhi: 64, zheng: 48, mei: 84 }, priceTier: 'elite', defaultStratagems: ['poison_mist', 'fire'] },
+  { id: 'mengyou', name: '孟優', title: '南蠻副王', faction: 'nanman', primaryStat: 'wu', stats: { wu: 76, tong: 70, zhi: 58, zheng: 40, mei: 65 }, priceTier: 'common', defaultStratagems: ['poison_mist'] },
+  { id: 'wutugu', name: '兀突骨', title: '藤甲兵首領', faction: 'nanman', primaryStat: 'wu', stats: { wu: 90, tong: 75, zhi: 42, zheng: 38, mei: 60 }, priceTier: 'elite', defaultStratagems: ['poison_mist'] },
+  { id: 'shamoke', name: '沙摩柯', title: '五溪蠻王', faction: 'nanman', primaryStat: 'wu', stats: { wu: 84, tong: 72, zhi: 50, zheng: 42, mei: 62 }, priceTier: 'common', defaultStratagems: ['ambush'] },
   { id: 'tianfeng', name: '田豐', title: '河北名謀', faction: 'qun', primaryStat: 'zhi', stats: { wu: 40, tong: 74, zhi: 92, zheng: 88, mei: 74 }, priceTier: 'elite', defaultStratagems: ['wait_at_ease', 'confuse', 'fire', 'false_report'] },
   { id: 'jushou', name: '沮授', title: '監軍大謀', faction: 'qun', primaryStat: 'zhi', stats: { wu: 44, tong: 78, zhi: 91, zheng: 86, mei: 78 }, priceTier: 'elite', defaultStratagems: ['slow', 'confuse', 'fire', 'false_report'] },
   { id: 'wangyun', name: '王允', title: '連環計司徒', faction: 'qun', primaryStat: 'zheng', stats: { wu: 30, tong: 50, zhi: 86, zheng: 88, mei: 82 }, priceTier: 'common', defaultStratagems: ['beauty_trap', 'sow_discord', 'confuse'] },
   { id: 'xuyou', name: '許攸', title: '獻計烏巢', faction: 'qun', primaryStat: 'zhi', stats: { wu: 40, tong: 60, zhi: 86, zheng: 76, mei: 52 }, priceTier: 'common', defaultStratagems: ['cut_supply', 'sow_discord', 'fire'] },
 ];
+
+// 雙軌升級之任務軌門檻：單項達標升 1 級（攻城／單挑勝／計謀命中／殲敵）
+export const UPGRADE_TASK_THRESHOLDS = { siege: 3, duelWin: 2, stratagemHit: 5, kills: 5000 };
 
 export function getFactionSeeds(faction: Exclude<FactionId, 'neutral'>): GeneralSeed[] {
   return GENERAL_SEEDS.filter((g) => g.faction === faction);
@@ -127,17 +133,16 @@ export function createInitialGenerals(
     const level = fairLevel10 ? 10 : 1;
     const bonusLevels = level - 1;
     const stats: GeneralStats = {
-      wu: seed.stats.wu + bonusLevels * (seed.primaryStat === 'wu' ? 2 : 1),
-      tong: seed.stats.tong + bonusLevels * (seed.primaryStat === 'tong' ? 2 : 1),
-      zhi: seed.stats.zhi + bonusLevels * (seed.primaryStat === 'zhi' ? 2 : 1),
-      zheng: seed.stats.zheng + bonusLevels * (seed.primaryStat === 'zheng' ? 2 : 1),
-      mei: seed.stats.mei + bonusLevels * (seed.primaryStat === 'mei' ? 2 : 1),
+      wu: Math.min(100, seed.stats.wu + bonusLevels * (seed.primaryStat === 'wu' ? 2 : 1)),
+      tong: Math.min(100, seed.stats.tong + bonusLevels * (seed.primaryStat === 'tong' ? 2 : 1)),
+      zhi: Math.min(100, seed.stats.zhi + bonusLevels * (seed.primaryStat === 'zhi' ? 2 : 1)),
+      zheng: Math.min(100, seed.stats.zheng + bonusLevels * (seed.primaryStat === 'zheng' ? 2 : 1)),
+      mei: Math.min(100, seed.stats.mei + bonusLevels * (seed.primaryStat === 'mei' ? 2 : 1)),
     };
     const maxStamina = 100 + bonusLevels * 3;
     const slots = getMaxStratagemSlots(stats.zhi);
-    const defaultList = (seed.defaultStratagems || []).filter((id) =>
-      canLearnStratagem(seed.id, stats.zhi, id)
-    );
+    // 種子預設計謀不設智力門檻：開局即配好（受格數上限），否則低智武將的預設計謀 1 級就被靜默過濾
+    const defaultList = (seed.defaultStratagems || []).slice(0, slots);
     for (const s of STRATAGEMS) {
       if (defaultList.length >= slots) break;
       if (!defaultList.includes(s.id) && canLearnStratagem(seed.id, stats.zhi, s.id)) {
@@ -154,6 +159,7 @@ export function createInitialGenerals(
     return {
       id: seed.id,
       name: seed.name,
+      title: seed.title,
       faction: seed.faction,
       primaryStat: seed.primaryStat,
       level,
@@ -195,14 +201,18 @@ export function getCommandCap(general: General): number {
 export function applyLevelUp(general: General): General {
   if (general.level >= 30) return general;
   const nextLevel = general.level + 1;
+  // 加點封頂 100：不超過種子資料 25–100 的尺度
   const stats: GeneralStats = {
-    wu: general.stats.wu + (general.primaryStat === 'wu' ? 2 : 1),
-    tong: general.stats.tong + (general.primaryStat === 'tong' ? 2 : 1),
-    zhi: general.stats.zhi + (general.primaryStat === 'zhi' ? 2 : 1),
-    zheng: general.stats.zheng + (general.primaryStat === 'zheng' ? 2 : 1),
-    mei: general.stats.mei + (general.primaryStat === 'mei' ? 2 : 1),
+    wu: Math.min(100, general.stats.wu + (general.primaryStat === 'wu' ? 2 : 1)),
+    tong: Math.min(100, general.stats.tong + (general.primaryStat === 'tong' ? 2 : 1)),
+    zhi: Math.min(100, general.stats.zhi + (general.primaryStat === 'zhi' ? 2 : 1)),
+    zheng: Math.min(100, general.stats.zheng + (general.primaryStat === 'zheng' ? 2 : 1)),
+    mei: Math.min(100, general.stats.mei + (general.primaryStat === 'mei' ? 2 : 1)),
   };
   const maxStamina = general.maxStamina + 3;
+  // 官職隨等級自動晉升（Lv10 偏將軍／Lv20 征西將軍／Lv30 大將軍），不降級
+  const levelRank = (nextLevel >= 30 ? 3 : nextLevel >= 20 ? 2 : nextLevel >= 10 ? 1 : 0) as 0 | 1 | 2 | 3;
+  const rank = Math.max(general.rank, levelRank) as 0 | 1 | 2 | 3;
   const slots = getMaxStratagemSlots(stats.zhi);
   const equipped = [...general.equippedStratagems];
   if (equipped.length < slots) {
@@ -216,6 +226,7 @@ export function applyLevelUp(general: General): General {
   return {
     ...general,
     level: nextLevel,
+    rank,
     exp: Math.max(0, general.exp - general.level * 100),
     stats,
     maxStamina,

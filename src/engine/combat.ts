@@ -1,5 +1,5 @@
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
-import { TERRAIN_INFO, UNIT_MAP } from '../data/units';
+import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
 import {
   BattleState,
   BattleUnit,
@@ -43,7 +43,7 @@ export function getEffectiveStats(unit: BattleUnit, allUnits: BattleUnit[]): Gen
 
   // Fatigue tier stat scaling
   const stamPct = unit.maxStamina > 0 ? unit.stamina / unit.maxStamina : 0;
-  if (stamPct < 0.4 && stamPct > 0) {
+  if (stamPct < 0.4) {
     s.wu = Math.round(s.wu * 0.65);
     s.tong = Math.round(s.tong * 0.65);
     s.zhi = Math.round(s.zhi * 0.65);
@@ -83,32 +83,27 @@ export function getMoraleDefenseFactor(unit: BattleUnit): number {
   return 1.0;
 }
 
+// 對稱克制倍率後備表：資料組的 UNIT_COUNTER_MATRIX 優先讀表，此表只補矩陣缺漏，
+// 數值與矩陣一致（順克 1.25 ↔ 逆克 0.8、騎打攻城 1.4 ↔ 0.71），不留舊的不對稱數字。
+const COUNTER_FALLBACK: Partial<Record<UnitCategory, Partial<Record<UnitCategory, number>>>> = {
+  cavalry: { archer: 1.25, infantry: 0.8, siege: 1.4 },
+  archer: { infantry: 1.25, cavalry: 0.8 },
+  infantry: { cavalry: 1.25, archer: 0.8 },
+  siege: { cavalry: 0.71 },
+};
+
 export function getCounterMultiplier(
   atkCat: UnitCategory,
   defCat: UnitCategory,
   atkUnitId: string,
   defUnitId: string
 ): number {
-  let mult = 1.0;
-  // 騎兵 > 弓兵 > 步兵 > 騎兵
-  if (
-    (atkCat === 'cavalry' && defCat === 'archer') ||
-    (atkCat === 'archer' && defCat === 'infantry') ||
-    (atkCat === 'infantry' && defCat === 'cavalry')
-  ) {
-    mult *= 1.25;
-  } else if (
-    (atkCat === 'archer' && defCat === 'cavalry') ||
-    (atkCat === 'infantry' && defCat === 'archer') ||
-    (atkCat === 'cavalry' && defCat === 'infantry')
-  ) {
-    mult *= 0.85;
-  }
-
-  // 騎兵打攻城器械 ×1.40
-  if (atkCat === 'cavalry' && defCat === 'siege') {
-    mult *= 1.4;
-  }
+  // 讀 src/data/units.ts 的 UNIT_COUNTER_MATRIX（key 是兵種分類字串，值是對稱倍率）；
+  // 矩陣缺漏的組合才用上面與矩陣同值的新對稱表補，舊表（逆克 0.85）已刪除。
+  const matrix = UNIT_COUNTER_MATRIX as unknown as
+    | Partial<Record<UnitCategory, Partial<Record<UnitCategory, number>>>>
+    | undefined;
+  let mult = matrix?.[atkCat]?.[defCat] ?? COUNTER_FALLBACK[atkCat]?.[defCat] ?? 1.0;
 
   // 反騎兵加成
   const atkDef = UNIT_MAP[atkUnitId];
@@ -135,6 +130,10 @@ export function getFormationAttackMult(
   if (formation === 'fengshi' && category === 'cavalry') return 1 + 0.25 * boost;
   if (formation === 'heyi' && isFlanking) return 1 + 0.2 * boost;
   if (formation === 'changshe') return 0.9;
+  // 八陣補齊：八卦攻 1.05、雁行攻 1.15、錐行攻 1.1（孫子兵法加成比照其他陣形）
+  if (formation === 'bagua') return 1 + 0.05 * boost;
+  if (formation === 'yanxing') return 1 + 0.15 * boost;
+  if (formation === 'zhuixing') return 1 + 0.1 * boost;
   return 1.0;
 }
 
@@ -148,6 +147,10 @@ export function getFormationDefenseMult(
   if (formation === 'fangyuan') return 1 + 0.3 * boost;
   if (formation === 'changshe') return 0.9;
   if (formation === 'fengshi') return 0.85;
+  // 八陣補齊：八卦防 1.15；雁行／錐行防 1.0（無加成，寫明以免以為漏寫）
+  if (formation === 'bagua') return 1 + 0.15 * boost;
+  if (formation === 'yanxing') return 1.0;
+  if (formation === 'zhuixing') return 1.0;
   return 1.0;
 }
 
@@ -275,6 +278,7 @@ export function calculatePhysicalDamage(
 ): { damage: number; isCrit: boolean } {
   const atkDef = UNIT_MAP[attacker.unitId];
   const defDef = UNIT_MAP[defender.unitId];
+  if (!atkDef || !defDef) return { damage: 0, isCrit: false };
   const atkStats = getEffectiveStats(attacker, state.units);
   const defStats = getEffectiveStats(defender, state.units);
   const atkTerrain = state.terrain[attacker.y][attacker.x];
@@ -337,14 +341,16 @@ export function calculatePhysicalDamage(
     effectiveDef *= 1.25;
   }
 
-  let raw = (numerator / Math.max(10, effectiveDef)) * 22;
+  // 傷害倍率 1.0：2000 兵民兵互打約 400–500 傷／次，數回合才分勝負；
+  // 與計謀（火攻約 700）與攻城（約 1200）在同一量級。舊值 ×22 會讓
+  // 普攻原始傷害破萬、被兵力上限截斷成「傷害＝守軍兵數」而一擊全滅。
+  let raw = (numerator / Math.max(10, effectiveDef)) * 1.0;
 
   // Counter multiplier
   raw *= getCounterMultiplier(atkDef.category, defDef.category, attacker.unitId, defender.unitId);
 
-  // Formation, stamina, morale
+  // Formation, morale（體力懲罰只在 getEffectiveStats 的屬性裡算一次，#43：不再重複乘 getStaminaDamageFactor）
   raw *= atkFormationMult;
-  raw *= getStaminaDamageFactor(attacker);
   raw *= getMoraleAttackFactor(attacker);
 
   // Water modifiers
@@ -353,6 +359,10 @@ export function calculatePhysicalDamage(
   } else if (atkDef.category === 'navy') {
     raw *= 0.85;
   }
+
+  // 攻擊方地形加成：森林攻擊方 1.1、山地攻擊方 1.1（與下方高打低 1.15 可疊加）；水域維持原樣
+  if (atkTerrain === 'forest') raw *= 1.1;
+  if (atkTerrain === 'mountain') raw *= 1.1;
 
   // High ground +15%
   if (atkTerrain === 'mountain' && defTerrain !== 'mountain') {
@@ -380,15 +390,16 @@ export function calculatePhysicalDamage(
     raw *= 1.15;
   }
 
-  // 郭嘉 confusion vulnerability +20%
+  // 郭嘉 confusion vulnerability +20%（註解為準，#2：原程式只 ×1.1）
   if (defender.status.confusedTurns > 0) {
-    raw *= 1.1;
+    raw *= 1.2;
   }
 
   // Crit chance
   let critChance = attacker.stamina / attacker.maxStamina >= 0.8 ? 0.1 : 0.05;
   if (atkDef.isWudang) critChance += 0.2;
-  if (attacker.status.kuroActive && attacker.generalId === 'huanggai') critChance = 1.0;
+  // 苦肉計／背水一戰：下次普攻必定暴擊（#52：普攻本無命中判定，「必中」以必暴擊體現；計謀必中維持原樣走 calculateStratagemChance）
+  if (attacker.status.kuroActive) critChance = 1.0;
 
   const isCrit = Math.random() < critChance;
   if (isCrit) raw *= 1.4;
@@ -398,7 +409,7 @@ export function calculatePhysicalDamage(
     raw *= 0.2;
   }
 
-  return { damage: Math.max(15, Math.round(raw)), isCrit };
+  return { damage: Math.max(1, Math.round(raw)), isCrit };
 }
 
 export function calculateStratagemChance(
@@ -419,7 +430,7 @@ export function calculateStratagemChance(
   }
   if (
     stratagemId === 'beauty_trap' &&
-    (caster.generalId === 'diaochan' || caster.generalId === 'wangyun') &&
+    ['diaochan', 'wangyun', 'xiaoqiao', 'daqiao'].includes(caster.generalId) &&
     tStats.wu >= 85
   ) {
     successRate = Math.min(0.98, successRate * 2);
@@ -434,10 +445,14 @@ export function calculateStratagemChance(
   if (target.formation === 'bagua') seeThroughRate += 0.25;
   if (target.formation === 'fangyuan') seeThroughRate += 0.15;
   if (target.equipment.book === 'mengde') seeThroughRate += 0.15;
-  if (caster.generalId === 'guojia' && stratagemId === 'confuse') {
+  if ((caster.generalId === 'guojia' || caster.generalId === 'fazheng') && stratagemId === 'confuse') {
     seeThroughRate = Math.max(0, seeThroughRate - 0.15);
   }
   if (caster.generalId === 'guanyu' && stratagemId === 'water_attack') {
+    seeThroughRate *= 0.5;
+  }
+  // 水攻荀攸加成：signatureDesc「關羽／荀攸：無視 50% 識破＋武力額外增傷」兩人共用，荀攸比照關羽
+  if (caster.generalId === 'xunyou' && stratagemId === 'water_attack') {
     seeThroughRate *= 0.5;
   }
 

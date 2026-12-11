@@ -81,7 +81,7 @@ export const EQUIPMENT_LIST: EquipmentDefinition[] = [
     effectDesc: '智 +10、計謀耗體 -20%',
   },
 
-  // 兵書／國寶
+  // 兵書
   {
     id: 'sunzi',
     name: '孫子兵法',
@@ -106,10 +106,11 @@ export const EQUIPMENT_LIST: EquipmentDefinition[] = [
     statBonus: { zhi: 6 },
     effectDesc: '無視天氣放火／水／霧',
   },
+  // 國寶（專用 treasure 欄，不佔兵書欄）
   {
     id: 'yuxi',
     name: '傳國玉璽',
-    slot: 'book',
+    slot: 'treasure',
     costGold: 1500,
     statBonus: { mei: 15 },
     effectDesc: '魅力 +15、每回合政令 +1、全圖討伐焦點',
@@ -141,14 +142,14 @@ export const GENERAL_BONDS: BondDefinition[] = [
     id: 'taoyuan',
     name: '桃園三結義',
     generalIds: ['liubei', 'guanyu', 'zhangfei'],
-    minCount: 2,
+    minCount: 3,
     desc: '士氣不降且連攜傷害 +15%',
   },
   {
     id: 'five_tigers',
     name: '五虎上將',
     generalIds: ['guanyu', 'zhangfei', 'zhaoyun', 'machao', 'huangzhong'],
-    minCount: 2,
+    minCount: 5,
     desc: '武力 +8',
   },
   {
@@ -162,14 +163,14 @@ export const GENERAL_BONDS: BondDefinition[] = [
     id: 'five_wei',
     name: '五子良將',
     generalIds: ['zhangliao', 'lejin', 'yujin', 'zhanghe', 'xuhuang'],
-    minCount: 2,
+    minCount: 5,
     desc: '統率 +8',
   },
   {
     id: 'wu_dudu',
     name: '東吳四都督',
     generalIds: ['zhouyu', 'lusu', 'lumeng', 'luxun'],
-    minCount: 2,
+    minCount: 4,
     desc: '火攻與水攻傷害 +20%',
   },
 ];

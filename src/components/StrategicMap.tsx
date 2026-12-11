@@ -1,6 +1,6 @@
 import React from 'react';
 import { FACTION_META } from '../data/maps';
-import { FactionId, MapNode, MarchOrder } from '../types/game';
+import { FactionId, GameMode, MapNode, MarchOrder } from '../types/game';
 
 interface StrategicMapProps {
   nodes: MapNode[];
@@ -8,6 +8,8 @@ interface StrategicMapProps {
   onSelectNode: (id: string) => void;
   marches: MarchOrder[];
   nowMs: number;
+  turn: number;
+  mode: GameMode;
   playerFaction: FactionId;
   bountyFaction?: FactionId | null;
 }
@@ -18,10 +20,21 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
   onSelectNode,
   marches,
   nowMs,
+  turn,
+  mode,
   playerFaction,
   bountyFaction,
 }) => {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  // 偵察情報只在期限內有效：快速遊戲看回合，大亂鬥看時間戳
+  const scoutVisible = (node: MapNode) => {
+    if (node.owner === playerFaction) return true;
+    if (mode === 'battle_royale') {
+      return node.scoutedUntilMs !== undefined && node.scoutedUntilMs > nowMs;
+    }
+    return node.scoutedUntilTurn !== undefined && node.scoutedUntilTurn > turn;
+  };
 
   const edges: { a: MapNode; b: MapNode }[] = [];
   const seen = new Set<string>();
@@ -190,6 +203,8 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
 
         {/* Active Marches (Battle Royale real-time movement) */}
         {marches.map((m) => {
+          // 已抵達的行軍不畫標記（狀態已清掉是正常路徑；這裡多一道防線，避免殘留）
+          if (m.arriveTimeMs <= nowMs) return null;
           const from = nodeMap.get(m.fromNodeId);
           const to = nodeMap.get(m.toNodeId);
           if (!from || !to) return null;
@@ -222,7 +237,9 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
         {nodes.map((node) => {
           const meta = FACTION_META[node.owner];
           const isSelected = node.id === selectedNodeId;
-          const r = node.tier === 'capital' ? 24 : node.tier === 'medium' ? 19 : 15;
+          // 大城與名城同級顯示（大圓＋金邊＋內圈）；小城／中城依次縮小
+          const isLarge = node.tier === 'capital' || node.tier === 'famous';
+          const r = isLarge ? 24 : node.tier === 'medium' ? 19 : 15;
           const totalGarrison = Object.values(node.garrisonTroops).reduce((s, v) => s + v, 0);
           const isBounty = bountyFaction && node.owner === bountyFaction;
 
@@ -270,10 +287,10 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                     cy={node.y}
                     r={r}
                     fill={meta.bg}
-                    stroke={isSelected ? '#fbbf24' : node.tier === 'capital' ? '#e2b96f' : meta.border}
-                    strokeWidth={node.tier === 'capital' ? 3.5 : 2.5}
+                    stroke={isSelected ? '#fbbf24' : isLarge ? '#e2b96f' : meta.border}
+                    strokeWidth={isLarge ? 3.5 : 2.5}
                   />
-                  {node.tier === 'capital' && (
+                  {isLarge && (
                     <circle
                       cx={node.x}
                       cy={node.y}
@@ -293,7 +310,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 y={node.y + 4}
                 textAnchor="middle"
                 fill={meta.color}
-                fontSize={node.tier === 'capital' ? 13 : 11}
+                fontSize={isLarge ? 13 : 11}
                 fontWeight="bold"
               >
                 {meta.name}
@@ -333,7 +350,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 fontWeight="600"
               >
                 {node.owner === playerFaction && node.defensePreset.generalIds.length > 0 ? '🛡' : ''}
-                {node.owner === playerFaction || node.scoutedUntilTurn ? `${totalGarrison}兵` : ''}
+                {scoutVisible(node) ? `${totalGarrison}兵` : ''}
                 {node.hasEmperor ? ' 👑獻' : ''}
                 {node.isCapitalTarget ? ' ★皇' : ''}
                 {node.hasTreasureBox ? ' 🎁寶' : ''}

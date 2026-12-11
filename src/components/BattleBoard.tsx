@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { WEATHER_INFO } from '../data/equipment';
 import { FACTION_META } from '../data/maps';
 import { STRATAGEM_MAP } from '../data/stratagems';
@@ -39,6 +39,16 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     battle.selectedUnitId || battle.units.find((u) => u.side === battle.activeSide && u.troops > 0)?.id || null
   );
   const [castingStratagemId, setCastingStratagemId] = useState<string | null>(null);
+  // 操作提示：點到射程外／行動已用完／計謀目標無效時顯示原因，不再靜默無反應
+  const [hint, setHint] = useState<string | null>(null);
+
+  // 新戰鬥開始時重選部隊（舊 selectedId 可能指向上一場的部隊）
+  useEffect(() => {
+    setSelectedId(
+      battle.selectedUnitId || battle.units.find((u) => u.side === battle.activeSide && u.troops > 0)?.id || null
+    );
+    setCastingStratagemId(null);
+  }, [battle.id]);
 
   const selectedUnit = useMemo(
     () => battle.units.find((u) => u.id === selectedId && u.troops > 0) || null,
@@ -57,33 +67,49 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     return getUnitAttackRange(selectedUnit, battle.terrain[selectedUnit.y][selectedUnit.x]);
   }, [battle.terrain, selectedUnit]);
 
+  // 伏兵只對所屬方（玩家方）可見，不依回合行動方
+  const playerSide = battle.isAutoAttacker ? 'defender' : 'attacker';
+
   const wallCol = battle.gridSize - 4;
   const canHitGate =
     battle.isSiege &&
     battle.gateHp > 0 &&
     selectedUnit &&
     selectedUnit.side === 'attacker' &&
+    selectedUnit.side === battle.activeSide &&
     !selectedUnit.acted &&
+    Math.abs(wallCol - selectedUnit.x) >= attackRange.min &&
     Math.abs(wallCol - selectedUnit.x) <= attackRange.max;
 
   const handleTileClick = (x: number, y: number) => {
     if (battle.finished || battle.duel) return;
-    const occupant = battle.units.find((u) => u.troops > 0 && u.x === x && u.y === y);
+    const occupant = battle.units.find(
+      (u) => u.troops > 0 && u.x === x && u.y === y && (!u.status.hidden || u.side === playerSide)
+    );
 
     // If casting a targeted stratagem
     if (castingStratagemId && selectedUnit) {
       const sDef = STRATAGEM_MAP[castingStratagemId];
       if (occupant && sDef) {
         const isFriendlySkill = castingStratagemId === 'reverse_host';
-        if (
-          ((isFriendlySkill && occupant.side === selectedUnit.side && occupant.id !== selectedUnit.id) ||
-            (!isFriendlySkill && occupant.side !== selectedUnit.side)) &&
-          manhattan(selectedUnit.x, selectedUnit.y, occupant.x, occupant.y) <= sDef.range
-        ) {
+        const dist = manhattan(selectedUnit.x, selectedUnit.y, occupant.x, occupant.y);
+        const rightSide = isFriendlySkill
+          ? occupant.side === selectedUnit.side && occupant.id !== selectedUnit.id
+          : occupant.side !== selectedUnit.side;
+        if (rightSide && dist <= sDef.range) {
           onUpdateBattle(castBattleStratagem(battle, selectedUnit.id, castingStratagemId, occupant.id));
           setCastingStratagemId(null);
+          setHint(null);
           return;
         }
+        // 目標無效要給理由，不再靜默取消（挑釁點錯目標、超出射程都曾被誤認為按鈕壞了）
+        setHint(
+          !rightSide
+            ? `「${sDef.name}」需指定${isFriendlySkill ? '友軍殘部' : '敵軍'}，點到的是${occupant.side === selectedUnit.side ? '友軍' : '敵軍'}。`
+            : `「${sDef.name}」目標超出射程（距離 ${dist} 格，射程 ${sDef.range} 格）。`
+        );
+      } else {
+        setHint('已取消施放，請重新點選計謀。');
       }
       setCastingStratagemId(null);
       return;
@@ -92,26 +118,41 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     // Select own unit
     if (occupant && occupant.side === battle.activeSide) {
       setSelectedId(occupant.id);
+      setHint(null);
       return;
     }
 
     // Attack enemy unit
-    if (occupant && selectedUnit && occupant.side !== selectedUnit.side && !selectedUnit.acted) {
+    if (occupant && selectedUnit && selectedUnit.side === battle.activeSide && occupant.side !== selectedUnit.side) {
+      if (selectedUnit.acted) {
+        setHint('本回合行動已用完，請按「結束本回合」。');
+        return;
+      }
       const dist = manhattan(selectedUnit.x, selectedUnit.y, occupant.x, occupant.y);
       if (dist >= attackRange.min && dist <= attackRange.max) {
         onUpdateBattle(attackBattleUnit(battle, selectedUnit.id, occupant.id));
+        setHint(null);
         return;
       }
+      setHint(
+        `目標超出射程：${occupant.generalName} 距離 ${dist} 格，${selectedUnit.generalName}（${UNIT_MAP[selectedUnit.unitId]?.name}）射程 ${attackRange.min}-${attackRange.max} 格，請先移動靠近。`
+      );
+      return;
     }
 
     // Move selected unit
     if (!occupant && selectedUnit && !selectedUnit.moved && reachable.has(`${x},${y}`)) {
       onUpdateBattle(moveBattleUnit(battle, selectedUnit.id, x, y));
+      setHint(null);
+    } else if (!occupant && selectedUnit && selectedUnit.acted) {
+      setHint('本回合行動已用完，請按「結束本回合」。');
+    } else if (!occupant && selectedUnit && !selectedUnit.moved) {
+      setHint('該格超出移動範圍，請點選亮起的格子。');
     }
   };
 
   const handleCastStratagemClick = (stratId: string) => {
-    if (!selectedUnit || selectedUnit.acted) return;
+    if (!selectedUnit || selectedUnit.acted || selectedUnit.side !== battle.activeSide) return;
     const sDef = STRATAGEM_MAP[stratId];
     if (!sDef) return;
     if (sDef.range === 0 || sDef.range === 99) {
@@ -122,8 +163,14 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     }
   };
 
+  const handleCloseDuel = () => {
+    // 單挑勝已由引擎在 resolveDuelRound 結算時記入 duelWinsByGeneral，
+    // 戰後由 App 寫入任務；此處只關窗，不再另行回報（舊寫法先點「確認戰果」就漏計）
+    onUpdateBattle(closeDuelModal(battle));
+  };
+
   const adjacentEnemy =
-    selectedUnit && !selectedUnit.acted
+    selectedUnit && !selectedUnit.acted && selectedUnit.side === battle.activeSide
       ? battle.units.find(
           (u) =>
             u.side !== selectedUnit.side &&
@@ -209,7 +256,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               {battle.terrain.map((row, y) =>
                 row.map((t, x) => {
                   const unit = battle.units.find(
-                    (u) => u.troops > 0 && u.x === x && u.y === y && (!u.status.hidden || u.side === battle.activeSide)
+                    (u) => u.troops > 0 && u.x === x && u.y === y && (!u.status.hidden || u.side === playerSide)
                   );
                   const isReach = reachable.has(`${x},${y}`);
                   const isSelected = unit && unit.id === selectedUnit?.id;
@@ -334,6 +381,14 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       </button>
                     )}
                   </div>
+                  {hint && <div className="hint-text">💡 {hint}</div>}
+                  {!hint && !canHitGate && !adjacentEnemy && selectedUnit.side === battle.activeSide && (
+                    <div className="hint-text">
+                      {selectedUnit.acted
+                        ? '本回合行動已用完，請按「結束本回合」。'
+                        : '提示：移動到敵軍旁（射程內）點選敵軍即可攻擊；靠近城牆可猛攻城門；單挑需與敵軍鄰接。'}
+                    </div>
+                  )}
                 </div>
 
                 {/* Stratagems */}
@@ -350,7 +405,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                         return (
                           <button
                             key={id}
-                            disabled={selectedUnit.acted || cd > 0}
+                            disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || cd > 0}
                             className={`btn-strat ${castingStratagemId === id ? 'active' : ''}`}
                             onClick={() => handleCastStratagemClick(id)}
                             title={`${s.effectDesc}｜專屬：${s.signatureDesc}`}
@@ -389,7 +444,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       return (
                         <button
                           key={fid}
-                          disabled={Boolean(locked) || selectedUnit.formation === fid}
+                          disabled={Boolean(locked) || selectedUnit.acted || selectedUnit.side !== battle.activeSide || selectedUnit.formation === fid}
                           className={`btn-mini ${selectedUnit.formation === fid ? 'active' : ''}`}
                           onClick={() =>
                             onUpdateBattle(switchUnitFormation(battle, selectedUnit.id, fid))
@@ -474,7 +529,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               ) : (
                 <button
                   className="btn-primary"
-                  onClick={() => onUpdateBattle(closeDuelModal(battle))}
+                  onClick={handleCloseDuel}
                 >
                   結束單挑並返回戰場
                 </button>

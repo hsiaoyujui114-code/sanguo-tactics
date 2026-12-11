@@ -48,7 +48,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '對目標及周圍十字敵軍傾瀉箭雨，造成 105% 物理箭傷',
     signatureGenerals: ['huangzhong', 'taishici', 'xiahouyuan'],
-    signatureDesc: '黃忠／太史慈：傷害 +30% 並無視 20% 地形防禦',
+    signatureDesc: '黃忠／太史慈／夏侯淵：傷害 +30% 並無視 20% 地形防禦',
   },
   {
     id: 'goad_morale',
@@ -86,7 +86,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '樹林／平地／水域造成 120% 智傷＋連 2 回合灼燒（每回合 8% 兵）',
     signatureGenerals: ['zhouyu', 'luxun', 'huangyueying'],
-    signatureDesc: '周瑜／陸遜：十字範圍、灼燒 3 回合',
+    signatureDesc: '周瑜／陸遜／黃月英：十字範圍、灼燒 3 回合',
   },
   {
     id: 'rockfall',
@@ -98,7 +98,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '山地／城牆對低地目標造成 130% 傷＋40% 混亂',
     signatureGenerals: ['wangping', 'dengai', 'masu'],
-    signatureDesc: '王平／鄧艾：無視目標 30% 防禦',
+    signatureDesc: '王平／鄧艾／馬謖：無視目標 30% 防禦',
   },
   {
     id: 'poison_mist',
@@ -122,7 +122,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '夜襲敵陣造成 135% 突襲傷、降敵士氣 15，目標本回合無法反擊',
     signatureGenerals: ['ganning', 'zhangliao', 'weiyan'],
-    signatureDesc: '甘寧／張遼：傷害 165% 且奪取 150 金',
+    signatureDesc: '甘寧／張遼／魏延：傷害 165% 且奪取 150 金',
   },
   {
     id: 'confuse',
@@ -206,7 +206,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '全軍穩守恢復體力 +20、士氣 +10，敵軍體力 -12',
     signatureGenerals: ['simayi', 'luxun', 'manchong'],
-    signatureDesc: '司馬懿／陸遜：己方體力恢復 +30',
+    signatureDesc: '司馬懿／陸遜／滿寵：己方體力恢復 +30',
   },
 
   // ===== 門檻 85 (高級) =====
@@ -220,7 +220,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '水域／低地造成 145% 傷、擊退 1 格、移速 -50% 持續 2 回合',
     signatureGenerals: ['guanyu', 'xunyou'],
-    signatureDesc: '關羽：無視 50% 識破＋武力額外增傷',
+    signatureDesc: '關羽／荀攸：無視 50% 識破＋武力額外增傷',
   },
   {
     id: 'fire_camps',
@@ -256,7 +256,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'both',
     effectDesc: '大地圖降敵忠誠 20；戰場令相鄰兩支敵軍互打 1 次',
     signatureGenerals: ['jiaxu', 'zhonghui'],
-    signatureDesc: '賈詡：無視免疫、士氣額外 -20',
+    signatureDesc: '賈詡／鍾會：無視免疫、士氣額外 -20',
   },
   {
     id: 'beauty_trap',
@@ -280,7 +280,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '瓦解敵軍戰意：敵士氣直降 35，並將敵方 12% 兵力策反歸降我軍',
     signatureGenerals: ['zhugeliang', 'masu', 'lusu'],
-    signatureDesc: '諸葛亮／馬謖：策反比例提升至 20%',
+    signatureDesc: '諸葛亮／馬謖／魯肅：策反比例提升至 20%',
   },
   {
     id: 'loot_in_fire',
@@ -292,7 +292,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '對處於灼燒／混亂／低士氣敵軍造成 170% 毀滅重擊並掠奪 200 金',
     signatureGenerals: ['caocao', 'ganning', 'dongzhuo'],
-    signatureDesc: '曹操／甘寧：必定暴擊並恢復自身 10 士氣',
+    signatureDesc: '曹操／甘寧／董卓：必定暴擊並恢復自身 10 士氣',
   },
   {
     id: 'cut_supply',
@@ -315,8 +315,8 @@ export const STRATAGEMS: StratagemDefinition[] = [
     cooldown: 4,
     scope: 'battle',
     effectDesc: '3 隊包圍目標時發動：敵士氣直接降 40 且 2 回合無法撤退',
-    signatureGenerals: ['chengyu', 'sima_yi'],
-    signatureDesc: '程昱：僅需 2 隊包圍即觸發',
+    signatureGenerals: ['chengyu', 'simayi'],
+    signatureDesc: '程昱／司馬懿：僅需 2 隊包圍即觸發',
   },
   {
     id: 'drive_tiger',
@@ -352,7 +352,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     scope: 'battle',
     effectDesc: '封鎖目標周圍敵軍移動 1 回合＋全體降防 25%＋受 110% 陣法傷',
     signatureGenerals: ['caoren', 'xushu', 'zhugeliang'],
-    signatureDesc: '曹仁／徐庶：持續 2 回合且不耗反擊次數',
+    signatureDesc: '曹仁／徐庶／諸葛亮：持續 2 回合且不耗反擊次數',
   },
 
   // ===== 門檻 92 (絕學) =====
@@ -457,6 +457,7 @@ export function canLearnStratagem(generalId: string, zhi: number, stratagemId: s
   const s = STRATAGEM_MAP[stratagemId];
   if (!s) return false;
   if (stratagemId === 'taunt' && (generalId === 'zhangfei' || generalId === 'xuchu')) return true;
-  if (s.signatureGenerals.includes(generalId) && zhi >= Math.max(45, s.zhiThreshold - 15)) return true;
+  // 專屬武將必學：signatureGenerals 包含該武將時直接回傳 true，不受智力門檻限制
+  if (s.signatureGenerals.includes(generalId)) return true;
   return zhi >= s.zhiThreshold;
 }

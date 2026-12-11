@@ -1,4 +1,4 @@
-import { FormationId, TerrainType, UnitDefinition } from '../types/game';
+import { FormationId, TerrainType, UnitCategory, UnitDefinition } from '../types/game';
 
 export const UNIT_DEFINITIONS: UnitDefinition[] = [
   // T1
@@ -43,6 +43,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMin: 1,
     rangeMax: 2,
     traitDesc: '基礎遠程、近戰減傷 30%',
+    meleeResist: 0.3,
   },
   {
     id: 't1_mengchong',
@@ -149,6 +150,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMin: 1,
     rangeMax: 1,
     traitDesc: '衝鋒機率擊退＋降敵士氣 10',
+    moraleDebuffOnHit: 10,
   },
   {
     id: 't3_qingzhou',
@@ -195,6 +197,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMax: 3,
     traitDesc: '山／林移耗 1、暴擊 +20%、毒傷',
     isWudang: true,
+    critBonus: 0.2,
   },
   {
     id: 't3_zhuge_crossbow',
@@ -225,7 +228,8 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     move: 4,
     rangeMin: 1,
     rangeMax: 1,
-    traitDesc: '步兵最高機動、攻防均衡',
+    traitDesc: '丹陽精銳，近戰減傷 15%；步兵最高機動、攻防均衡',
+    meleeResist: 0.15,
   },
   {
     id: 't3_jinfan',
@@ -241,6 +245,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMin: 1,
     rangeMax: 2,
     traitDesc: '水戰無敵、攻擊搶奪 50 金',
+    lootGoldOnHit: 50,
   },
   {
     id: 't3_xiliang',
@@ -256,6 +261,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMin: 1,
     rangeMax: 1,
     traitDesc: '攻擊降周圍敵軍士氣 12',
+    auraMoraleDebuff: 12,
   },
   {
     id: 't3_baima',
@@ -320,6 +326,7 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     rangeMin: 1,
     rangeMax: 1,
     traitDesc: '物理傷×0.5、火攻傷×2.0',
+    fireTakenMult: 2.0,
     isFireWeak: true,
     physicalResist: 0.5,
     isRattanOrElephant: true,
@@ -343,6 +350,21 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     isRattanOrElephant: true,
     isTrample: true,
     siegeMult: 1.5,
+  },
+  {
+    id: 't3_liannu_cart',
+    name: '連弩車',
+    tier: 3,
+    category: 'siege',
+    costGold: 1000,
+    upkeepFood: 80,
+    atk: 110,
+    def: 55,
+    move: 2,
+    rangeMin: 2,
+    rangeMax: 3,
+    traitDesc: '連發弩矢攻城×2.0，射程 2–3 格',
+    siegeMult: 2.0,
   },
   {
     id: 't3_piliche',
@@ -373,14 +395,27 @@ export const UNIT_DEFINITIONS: UnitDefinition[] = [
     move: 4,
     rangeMin: 0,
     rangeMax: 0,
-    traitDesc: '隨軍編組：糧耗 -50%、行軍體耗 -40%',
+    traitDesc: '隨軍編組：糧耗 -50%、行軍體耗 -40%；補給單位，不可攻擊',
     isSupply: true,
+    noAttack: true,
   },
 ];
 
 export const UNIT_MAP: Record<string, UnitDefinition> = Object.fromEntries(
   UNIT_DEFINITIONS.map((u) => [u.id, u])
 );
+
+// 兵種克制表（分類級；與 combat.ts 舊表語義一致：騎＞弓＞步＞騎 1.25、騎打攻城 1.4）。
+// 對稱：順克 1.25 對應逆克 0.8；1.4 對應 0.71。navy 對任何分類皆 1.0（含水軍內戰）。
+// 舊欄位 antiCavBonus / ignoreDefRatio / physicalResist 保留，引擎掛鉤由引擎組接表。
+export const UNIT_COUNTER_MATRIX: Record<UnitCategory, Record<UnitCategory, number>> = {
+  infantry: { infantry: 1.0, cavalry: 1.25, archer: 0.8, navy: 1.0, siege: 1.0, supply: 1.0 },
+  cavalry: { infantry: 0.8, cavalry: 1.0, archer: 1.25, navy: 1.0, siege: 1.4, supply: 1.0 },
+  archer: { infantry: 1.25, cavalry: 0.8, archer: 1.0, navy: 1.0, siege: 1.0, supply: 1.0 },
+  navy: { infantry: 1.0, cavalry: 1.0, archer: 1.0, navy: 1.0, siege: 1.0, supply: 1.0 },
+  siege: { infantry: 1.0, cavalry: 0.71, archer: 1.0, navy: 1.0, siege: 1.0, supply: 1.0 },
+  supply: { infantry: 1.0, cavalry: 1.0, archer: 1.0, navy: 1.0, siege: 1.0, supply: 1.0 },
+};
 
 export const TERRAIN_INFO: Record<
   TerrainType,
