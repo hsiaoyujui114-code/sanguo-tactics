@@ -1,8 +1,8 @@
-export type FactionId = 'wei' | 'shu' | 'wu' | 'qun' | 'neutral';
+export type FactionId = 'wei' | 'shu' | 'wu' | 'qun' | 'nanman' | 'neutral';
 
 export type GameMode = 'quick' | 'battle_royale';
 
-export type CityTier = 'small' | 'medium' | 'capital';
+export type CityTier = 'small' | 'medium' | 'capital' | 'famous'; // famous: 名城（高於 capital，如洛陽／長安）
 export type NodeType = 'city' | 'pass' | 'ferry';
 
 export type TerrainType = 'plain' | 'forest' | 'mountain' | 'water' | 'wall';
@@ -55,16 +55,17 @@ export interface GeneralStats {
 }
 
 export interface GeneralTasks {
-  siegesWon: number;      // 累計攻城 5 次
-  duelsWon: number;       // 單挑勝 3 次
-  stratagemsHit: number;  // 計謀命中 10 次
-  troopsKilled: number;   // 累計殲敵 10,000 兵
+  siegesWon: number;      // 累計攻城（任務門檻見 UPGRADE_TASK_THRESHOLDS.siege）
+  duelsWon: number;       // 單挑勝（任務門檻見 UPGRADE_TASK_THRESHOLDS.duelWin）
+  stratagemsHit: number;  // 計謀命中（任務門檻見 UPGRADE_TASK_THRESHOLDS.stratagemHit）
+  troopsKilled: number;   // 累計殲敵（任務門檻見 UPGRADE_TASK_THRESHOLDS.kills）
   completedTasks: string[];
 }
 
 export interface General {
   id: string;
   name: string;
+  title?: string; // 稱號（如曹操「魏武帝」）
   faction: Exclude<FactionId, 'neutral'>;
   primaryStat: keyof GeneralStats;
   level: number;        // 1..30
@@ -77,7 +78,7 @@ export interface General {
   restUntilMs?: number; // 大亂鬥體力歸零強制休養時間戳
   loyalty: number;      // 0..100
   equippedStratagems: string[];
-  equipment: { weapon?: string; horse?: string; book?: string };
+  equipment: { weapon?: string; horse?: string; book?: string; treasure?: string };
   owned: boolean;
   isStarter?: boolean;
   priceTier?: 'common' | 'elite' | 'legend'; // 聚賢閣定價 300/600/1200
@@ -112,6 +113,13 @@ export interface UnitDefinition {
   isTrample?: boolean;      // 南蠻象兵
   antiCavBonus?: number;    // 重甲槍盾兵 +0.2, 先登死士 +0.3
   ignoreDefRatio?: number;  // 強弩兵 0.2
+  noAttack?: boolean;       // true: 補給單位，不可攻擊（木牛流馬）
+  critBonus?: number;       // 暴擊率加成（無當飛軍 0.2）
+  fireTakenMult?: number;   // 受到火攻傷害倍率（藤甲兵 2.0）
+  meleeResist?: number;     // 近戰減傷比例（短弓兵 0.3、丹陽兵 0.15）
+  moraleDebuffOnHit?: number; // 命中時降敵士氣（虎豹騎 10）
+  lootGoldOnHit?: number;   // 命中時掠奪金幣（錦帆水軍 50）
+  auraMoraleDebuff?: number; // 周圍敵軍士氣降低（西涼鐵騎 12）
 }
 
 export interface StratagemDefinition {
@@ -127,10 +135,12 @@ export interface StratagemDefinition {
   signatureDesc: string;
 }
 
+export type EquipmentSlot = 'weapon' | 'horse' | 'book' | 'treasure'; // treasure: 傳國玉璽專用欄
+
 export interface EquipmentDefinition {
   id: string;
   name: string;
-  slot: 'weapon' | 'horse' | 'book';
+  slot: EquipmentSlot;
   costGold: number;
   statBonus: Partial<GeneralStats>;
   moveBonus?: number;
@@ -158,6 +168,7 @@ export interface MapNode {
   garrisonTroops: Record<string, number>; // unitId -> count (used for AI/neutral or BR defense pool)
   defensePreset: DefensePreset;
   scoutedUntilTurn?: number;
+  scoutedUntilMs?: number; // 大亂鬥偵察到期時間戳
   hasTreasureBox?: boolean;
   banditTroops?: number;
 }
@@ -194,6 +205,7 @@ export interface BattleUnit {
   y: number;
   formation: FormationId;
   moved: boolean;
+  movedTiles: number; // 本回合實際移動格數（鐵騎衝鋒加成用）
   acted: boolean;
   status: {
     confusedTurns: number;
@@ -229,6 +241,7 @@ export interface BattleState {
   turn: number;
   activeSide: 'attacker' | 'defender';
   weather: WeatherType;
+  prevWeather?: WeatherType; // 借東風前天氣，東風結束時還原
   eastWindTurns: number; // 借東風
   gateHp: number;
   maxGateHp: number;
@@ -244,9 +257,12 @@ export interface BattleState {
   isAutoDefender: boolean;
   isAutoAttacker: boolean;
   logs: string[];
+  stratagemHitsByGeneral: Record<string, number>; // 計謀命中計數（按施放武將 id），供雙軌升級任務軌計數
+  duelWinsByGeneral: Record<string, number>; // 單挑勝計數（按獲勝武將 id），供雙軌升級任務軌計數
+  originNodeId?: string; // 出征出發城 id：戰敗時生還者歸隊用（未出征／計謀突襲時為空）
   duel: DuelState | null;
   finished: boolean;
-  winner: 'attacker' | 'defender' | null;
+  winner: 'attacker' | 'defender' | 'draw' | null;
   summary?: {
     attackerLosses: number;
     defenderLosses: number;
@@ -285,7 +301,17 @@ export interface DiplomacyRelation {
   factionB: FactionId;
   status: 'war' | 'truce' | 'ally';
   untilTurn: number;
+  untilMs?: number; // 大亂鬥停戰／同盟到期時間戳
 }
+
+// 俘虜處置：recruit 招降入隊／release 釋放／execute 處決（資料表，UI 與接線由介面組做）
+export type PrisonerDisposition = 'recruit' | 'release' | 'execute';
+
+// 持有天子所在城（洛陽）的加成：稅收 ×1.2、駐軍士氣 +5
+export const EMPEROR_HOLDER_BONUS = { taxMult: 1.2, moraleBonus: 5 };
+
+// 外交關係效果：停戰期間 AI 不可進攻對方（blocksAttackTurns）；同盟每回合貿易 +100 金
+export const DIPLOMACY_EFFECTS = { truce: { blocksAttackTurns: true }, ally: { tradeBonus: 100 } };
 
 export interface RandomEventState {
   id: string;
@@ -327,6 +353,7 @@ export interface IncomingAttackAlert {
   attackerUnitId: string;
   attackerTroops: number;
   expiresAtMs: number;
+  fromNodeId?: string; // 敵軍出發城：接管防禦開戰時帶回，戰敗生還者歸隊用
 }
 
 export type QuickMapPreset = 'standard_3k' | 'river_naval' | 'mountain_pass' | 'full_13_provinces';
@@ -341,7 +368,6 @@ export interface RoomConfig {
   playerFaction: Exclude<FactionId, 'neutral'>;
   selectedGeneralIds: string[]; // 開局自選 5 名大將
   // Quick mode options
-  quickPlayersMode?: '1v2' | '2v1' | '3p';
   fairLevel10?: boolean;
   mapPreset: QuickMapPreset;
   quickVictory?: QuickVictoryRule;

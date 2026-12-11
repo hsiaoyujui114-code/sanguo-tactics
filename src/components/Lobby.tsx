@@ -26,16 +26,19 @@ const RECOMMENDED_5: Record<Exclude<FactionId, 'neutral'>, string[]> = {
   shu: ['liubei', 'zhugeliang', 'guanyu', 'zhangfei', 'zhaoyun'],
   wu: ['sunquan', 'zhouyu', 'luxun', 'ganning', 'taishici'],
   qun: ['lvbu', 'diaochan', 'jiaxu', 'zhangjiao', 'gaoshun'],
+  // 南蠻：取該勢力武將前 5 名作推薦（資料組把孟獲、祝融改歸南蠻後自動帶入）
+  nanman: getFactionSeeds('nanman').slice(0, 5).map((g) => g.id),
 };
 
 const FACTION_DESC: Record<
   Exclude<FactionId, 'neutral'>,
-  { name: string; motto: string; count: number }
+  { name: string; motto: string }
 > = {
-  wei: { name: '曹魏', motto: '挾天子・虎豹騎・鬼才謀臣', count: 24 },
-  shu: { name: '蜀漢', motto: '五虎上將・臥龍鳳雛・連弩飛軍', count: 23 },
-  wu: { name: '東吳', motto: '四都督火攻・錦帆水軍・江東猛虎', count: 21 },
-  qun: { name: '群雄', motto: '飛將呂布・西涼鐵騎・太平天雷', count: 21 },
+  wei: { name: '曹魏', motto: '挾天子・虎豹騎・鬼才謀臣' },
+  shu: { name: '蜀漢', motto: '五虎上將・臥龍鳳雛・連弩飛軍' },
+  wu: { name: '東吳', motto: '四都督火攻・錦帆水軍・江東猛虎' },
+  qun: { name: '群雄', motto: '飛將呂布・西涼鐵騎・太平天雷' },
+  nanman: { name: '南蠻', motto: '藤甲兵・南蠻象兵・南中豪傑' },
 };
 
 export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
@@ -49,21 +52,20 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
   // Quick Mode
   const [mapPreset, setMapPreset] = useState<QuickMapPreset>('standard_3k');
-  const [quickPlayersMode, setQuickPlayersMode] = useState<'1v2' | '2v1' | '3p'>('1v2');
   const [fairLevel10, setFairLevel10] = useState<boolean>(false);
   const [quickVictory, setQuickVictory] = useState<QuickVictoryRule>('unify');
 
   // Battle Royale
-  const [maxPlayers, setMaxPlayers] = useState<number>(8);
+  const [maxPlayers, setMaxPlayers] = useState<number>(6);
   const [fillWithAi, setFillWithAi] = useState<boolean>(true);
   const [brVictory, setBrVictory] = useState<BrVictoryRule>('hold_capital_5m');
   const [newbieProtection, setNewbieProtection] = useState<boolean>(true);
   const [bountyEnabled, setBountyEnabled] = useState<boolean>(true);
-  const [wsUrl, setWsUrl] = useState<string>('');
+  const [wsUrl, setWsUrl] = useState<string>('ws://localhost:8787');
 
   // Modals on welcome/setup
   const [showStratagemCodex, setShowStratagemCodex] = useState(false);
-  const [showFutureNotice, setShowFutureNotice] = useState<'google' | 'quests' | null>(null);
+  const [showFutureNotice, setShowFutureNotice] = useState<'quests' | null>(null);
 
   const factionGenerals = useMemo(() => {
     const list = getFactionSeeds(playerFaction).filter(
@@ -84,6 +86,11 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
     if (chosenMode === 'battle_royale') {
       setMapPreset('full_13_provinces');
     }
+    // 南蠻只在大亂鬥可選；從大亂鬥切回快速遊戲時若正選南蠻，改回蜀漢
+    if (chosenMode === 'quick' && playerFaction === 'nanman') {
+      setPlayerFaction('shu');
+      setSelectedGeneralIds(RECOMMENDED_5.shu);
+    }
     setStep('setup');
   };
 
@@ -101,16 +108,14 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   };
 
   const handleLaunch = () => {
-    const finalPicks =
-      selectedGeneralIds.length > 0 ? selectedGeneralIds : RECOMMENDED_5[playerFaction];
+    // 開始按鈕在未選將時是 disabled，selectedGeneralIds 一定非空，不再留推薦後備分支
     onStartGame({
       roomCode: roomCode.trim().toUpperCase() || generateRoomCode(),
       mode,
       maxPlayers,
       fillWithAi,
       playerFaction,
-      selectedGeneralIds: finalPicks,
-      quickPlayersMode,
+      selectedGeneralIds,
       fairLevel10,
       mapPreset: mode === 'battle_royale' ? 'full_13_provinces' : mapPreset,
       quickVictory,
@@ -147,8 +152,8 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <button className="btn-ghost" onClick={() => setShowFutureNotice('quests')}>
             📋 任務清單（預留）
           </button>
-          <button className="btn-gold-outline" onClick={() => setShowFutureNotice('google')}>
-            👤 Google 登入（即將支援）
+          <button className="btn-gold-outline" disabled title="Google 登入尚未開放，進度目前只保存在本機">
+            👤 Google 登入（尚未開放）
           </button>
         </div>
       </div>
@@ -160,7 +165,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             <div className="hero-seal">戰棋</div>
             <h1 className="hero-title">三國戰棋</h1>
             <p className="hero-tagline">
-              零劇情・純沙盤策略・89 位三國名將任選 5 大將・36 種演義奇謀攻伐
+              零劇情・純沙盤策略・92 位三國名將任選 5 大將・36 種演義奇謀攻伐
             </p>
             <div className="hero-badges">
               <span>🗺 十三州據點連線圖</span>
@@ -177,7 +182,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
               <div className="mode-card-tag">回合制・三足鼎立</div>
               <h2>快速遊戲模式</h2>
               <p>
-                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。支援 1v2 AI、2v1 與 3 人連線。
+                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。本機單人對戰 2 AI；多人連線尚未開放。
               </p>
               <div className="mode-card-cta">進入選勢力與點將 →</div>
             </button>
@@ -217,9 +222,13 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
             {/* 1. Faction Selector */}
             <div className="setup-section">
-              <div className="section-heading">一、選擇勢力（共 89 位三國名將）</div>
+              <div className="section-heading">一、選擇勢力（共 92 位三國名將）</div>
               <div className="faction-cards">
-                {(['shu', 'wei', 'wu', 'qun'] as const).map((f) => {
+                {/* 快速遊戲維持魏蜀吳群；南蠻只在大亂鬥選角出現 */}
+                {(mode === 'battle_royale'
+                  ? (['shu', 'wei', 'wu', 'qun', 'nanman'] as const)
+                  : (['shu', 'wei', 'wu', 'qun'] as const)
+                ).map((f) => {
                   const info = FACTION_DESC[f];
                   return (
                     <button
@@ -229,7 +238,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                     >
                       <div className="fc-top">
                         <strong>{info.name}</strong>
-                        <span className="badge">{info.count} 將</span>
+                        <span className="badge">{getFactionSeeds(f).length} 將</span>
                       </div>
                       <div className="fc-motto">{info.motto}</div>
                     </button>
@@ -339,14 +348,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                   <>
                     <div className="form-group">
                       <label>對戰人數</label>
-                      <select
-                        value={quickPlayersMode}
-                        onChange={(e) => setQuickPlayersMode(e.target.value as '1v2' | '2v1' | '3p')}
-                      >
-                        <option value="1v2">1 玩家 vs 2 AI</option>
-                        <option value="2v1">2 玩家 vs 1 AI（連線）</option>
-                        <option value="3p">3 玩家連線對戰</option>
-                      </select>
+                      <div className="hint-text">本機單人對戰 2 AI；多人連線尚未開放。</div>
                     </div>
                     <div className="form-group">
                       <label>戰略版圖</label>
@@ -484,20 +486,18 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
         </div>
       )}
 
-      {/* Future Google Login / Quests Placeholder Modal */}
+      {/* Future Quests Placeholder Modal（Google 登入按鈕已改為明確標示「尚未開放」的禁用按鈕，不再開預留視窗） */}
       {showFutureNotice && (
         <div className="modal-overlay" onClick={() => setShowFutureNotice(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>{showFutureNotice === 'google' ? '👤 Google 登入（預留模組）' : '📋 任務清單（預留模組）'}</h3>
+              <h3>📋 任務清單（預留模組）</h3>
               <button className="btn-mini" onClick={() => setShowFutureNotice(null)}>
                 關閉
               </button>
             </div>
             <p style={{ lineHeight: 1.6, color: '#e2d6be' }}>
-              {showFutureNotice === 'google'
-                ? '此處已預留 Google 帳號登入介面與雲端存檔掛載點。未來串接 Firebase / OAuth 後，可同步個人武將庫、官職等級、戰績與跨裝置進度。'
-                : '此處已預留每日／每週任務清單面板。目前遊戲內已支援每位武將的「純數據挑戰任務」（累計攻城 5 次、單挑勝 3 次、計謀命中 10 次、累計殲敵 10,000 兵），未來結合 Google 登入後將可領取跨局獎勵。'}
+              此處已預留每日／每週任務清單面板。目前遊戲內已支援每位武將的「純數據挑戰任務」（累計攻城 3 次、單挑勝 2 次、計謀命中 5 次、累計殲敵 5,000 兵），未來結合 Google 登入後將可領取跨局獎勵。
             </p>
             <div className="modal-footer">
               <button className="btn-primary" onClick={() => setShowFutureNotice(null)}>

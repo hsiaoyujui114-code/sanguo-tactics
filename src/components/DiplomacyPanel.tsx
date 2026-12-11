@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { DIPLOMACY_EFFECTS, EMPEROR_HOLDER_BONUS } from '../types/game';
 import { FACTION_META } from '../data/maps';
-import { DiplomacyRelation, FactionId } from '../types/game';
+import { DiplomacyRelation, FactionId, GameMode } from '../types/game';
 
 interface DiplomacyPanelProps {
   playerFaction: FactionId;
@@ -8,13 +9,24 @@ interface DiplomacyPanelProps {
   relations: DiplomacyRelation[];
   holdsEmperor: boolean;
   actionPoints: number;
+  turn: number;
+  mode: GameMode;
+  nowMs: number;
   onDiplomacyAction: (
     target: FactionId,
     action: 'truce' | 'ally' | 'tribute' | 'persuade' | 'edict_truce' | 'edict_coalition'
   ) => void;
   onStrategicStratagem: (
     target: FactionId,
-    stratId: 'burn_food' | 'sow_discord' | 'drive_tiger' | 'cut_supply' | 'feint_east' | 'besiege_wei'
+    stratId:
+      | 'burn_food'
+      | 'sow_discord'
+      | 'drive_tiger'
+      | 'cut_supply'
+      | 'feint_east'
+      | 'besiege_wei'
+      | 'borrow_path'
+      | 'secret_chencang'
   ) => void;
 }
 
@@ -24,6 +36,9 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
   relations,
   holdsEmperor,
   actionPoints,
+  turn,
+  mode,
+  nowMs,
   onDiplomacyAction,
   onStrategicStratagem,
 }) => {
@@ -36,7 +51,10 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
         (x.factionA === playerFaction && x.factionB === f) ||
         (x.factionB === playerFaction && x.factionA === f)
     );
-    return r ? r.status : 'war';
+    if (!r) return 'war';
+    // 停戰／同盟有期限：大亂鬥看時間戳，快速遊戲看回合；過期視為交戰
+    if (r.untilMs !== undefined) return nowMs < r.untilMs ? r.status : 'war';
+    return r.untilTurn >= turn ? r.status : 'war';
   };
 
   return (
@@ -86,12 +104,21 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
             勸降（殘城適用）
           </button>
         </div>
+        <div className="hint-text" style={{ marginTop: 8 }}>
+          停戰期間 AI 不會進攻；同盟每回合貿易 +{DIPLOMACY_EFFECTS.ally.tradeBonus} 金。
+        </div>
       </div>
 
       <div className="sub-box">
         <div className="section-label">
           挾天子以令諸侯（耗 2 政令）{holdsEmperor ? ' ✅ 已控制漢獻帝' : ' ❌ 未佔領獻帝所在城'}
         </div>
+        {holdsEmperor && (
+          <div className="hint-text" style={{ marginBottom: 6 }}>
+            👑 挾天子加成：回合收入 ×{EMPEROR_HOLDER_BONUS.taxMult}；出征士氣 +
+            {EMPEROR_HOLDER_BONUS.moraleBonus}。
+          </div>
+        )}
         <div className="btn-wrap">
           <button
             className="btn-warning btn-sm"
@@ -154,6 +181,20 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
             onClick={() => onStrategicStratagem(target, 'besiege_wei')}
           >
             圍魏救趙（敵前線士氣-15）
+          </button>
+          <button
+            className="btn-secondary btn-sm"
+            disabled={actionPoints < 1}
+            onClick={() => onStrategicStratagem(target, 'borrow_path')}
+          >
+            假途滅虢（借道突襲邊境弱城）
+          </button>
+          <button
+            className="btn-secondary btn-sm"
+            disabled={actionPoints < 1}
+            onClick={() => onStrategicStratagem(target, 'secret_chencang')}
+          >
+            暗度陳倉（下次出兵無視關隘）
           </button>
         </div>
       </div>
