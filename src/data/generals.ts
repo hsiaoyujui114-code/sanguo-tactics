@@ -116,7 +116,7 @@ export const GENERAL_SEEDS: GeneralSeed[] = [
 ];
 
 // 雙軌升級之任務軌門檻：單項達標升 1 級（攻城／單挑勝／計謀命中／殲敵）
-export const UPGRADE_TASK_THRESHOLDS = { siege: 3, duelWin: 2, stratagemHit: 5, kills: 5000 };
+export const UPGRADE_TASK_THRESHOLDS = { siege: 3, duelWin: 2, stratagemHit: 5, kills: 50000 };
 
 export function getFactionSeeds(faction: Exclude<FactionId, 'neutral'>): GeneralSeed[] {
   return GENERAL_SEEDS.filter((g) => g.faction === faction);
@@ -195,7 +195,7 @@ export function getShopPrice(tier: 'common' | 'elite' | 'legend' = 'common'): nu
 }
 
 export function getCommandCap(general: General): number {
-  return 3000 + (general.level - 1) * 500 + general.stats.tong * 30;
+  return 30000 + (general.level - 1) * 5000 + general.stats.tong * 300;
 }
 
 export function applyLevelUp(general: General): General {

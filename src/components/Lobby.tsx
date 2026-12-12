@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { getGeneralDeed } from '../data/deeds';
+import { GeneralAvatar } from './GeneralAvatar';
+import { TutorialModal } from './TutorialModal';
 import { getFactionSeeds } from '../data/generals';
 import { STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
 import {
@@ -65,6 +68,8 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
   // Modals on welcome/setup
   const [showStratagemCodex, setShowStratagemCodex] = useState(false);
+  // 第四輪：大廳也能看新手教學
+  const [showTutorial, setShowTutorial] = useState(false);
   const [showFutureNotice, setShowFutureNotice] = useState<'quests' | null>(null);
 
   const factionGenerals = useMemo(() => {
@@ -146,6 +151,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <span>三國戰棋・純策略沙盤</span>
         </div>
         <div className="topbar-actions">
+          <button className="btn-ghost" onClick={() => setShowTutorial(true)}>
+            📖 新手教學
+          </button>
           <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
             📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
           </button>
@@ -297,6 +305,8 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                       onClick={() => toggleGeneral(g.id)}
                     >
                       <div className="draft-top">
+                        {/* 第五輪：選將就有頭像 */}
+                        <GeneralAvatar generalId={g.id} name={g.name} faction={g.faction} primaryStat={g.primaryStat} size={44} />
                         <div>
                           <strong className="draft-name">{g.name}</strong>
                           <span className="draft-title">{g.title}</span>
@@ -312,6 +322,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                         <span>政<b>{g.stats.zheng}</b></span>
                         <span>魅<b>{g.stats.mei}</b></span>
                       </div>
+                      <div className="draft-deed">🏅 {getGeneralDeed(g.id)}</div>
                       <div className="draft-strats">
                         {(g.defaultStratagems || []).slice(0, 3).map((sid) => (
                           <span key={sid} className="strat-chip">
@@ -459,6 +470,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           </div>
         </div>
       )}
+
+      {/* 第四輪：新手教學 */}
+      {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
 
       {/* Stratagem Codex Modal */}
       {showStratagemCodex && (

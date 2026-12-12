@@ -84,7 +84,29 @@ export interface General {
   priceTier?: 'common' | 'elite' | 'legend'; // 聚賢閣定價 300/600/1200
   tasks: GeneralTasks;
   capturedBy?: FactionId | null;
-  cityId?: string | null; // 駐守城池
+  cityId?: string | null; // 駐守城池（第五輪：武將同一時間只能在一個地方）
+  // 第五輪：調度中（行軍前往另一城）。行軍中不能出征、不能被選去別處打仗。
+  transfer?: {
+    fromCityId: string;
+    toCityId: string;
+    path: string[]; // 經過的城池 id（含起點、終點）
+    arriveTurn?: number | null; // 快速遊戲：抵達回合
+    arriveAtMs?: number | null; // 大亂鬥：抵達時間戳
+    unitId?: string; // 隨行調動的兵種
+    troops?: number; // 隨行調動的兵力（出發城已扣，抵達才加進目的城）
+  } | null;
+}
+
+// 第五輪：武將調度單（存檔用，與 General.transfer 同型）
+export interface GeneralTransfer {
+  generalId: string;
+  fromCityId: string;
+  toCityId: string;
+  path: string[];
+  arriveTurn?: number | null;
+  arriveAtMs?: number | null;
+  unitId?: string;
+  troops?: number;
 }
 
 export interface UnitDefinition {
@@ -93,8 +115,8 @@ export interface UnitDefinition {
   tier: UnitTier;
   category: UnitCategory;
   factionRestriction?: Exclude<FactionId, 'neutral'> | 'nanman';
-  costGold: number;     // per 1,000 troops
-  upkeepFood: number;   // per 1,000 troops per period
+  costGold: number;     // 每 1,000 兵的造價（第五輪一次招 1萬＝造價 ×10）
+  upkeepFood: number;   // 每 1,000 兵每期的糧耗（第五輪：維護按萬算，公式見 App）
   atk: number;
   def: number;
   move: number;
@@ -207,6 +229,8 @@ export interface BattleUnit {
   moved: boolean;
   movedTiles: number; // 本回合實際移動格數（鐵騎衝鋒加成用）
   acted: boolean;
+  // 第六輪：變陣不佔攻擊行動，但每回合只能變一次（本回合已變過陣就不能再變）
+  formationChanged: boolean;
   status: {
     confusedTurns: number;
     tauntedById: string | null;
@@ -238,6 +262,12 @@ export interface BattleState {
   isSiege: boolean;
   gridSize: 8 | 10;
   terrain: TerrainType[][]; // [y][x]
+  elevation: number[][]; // 第五輪：每格高度 0 低地／1 平地／2 高地（[y][x]，與 terrain 對齊）
+  sallyUsed: boolean; // 第五輪：本場守軍是否已出城迎擊過（每場限一次集體出城）
+  // 第六輪：圍攻——同一座城同時被幾個不同方向／出發城進攻（1 = 單面，2+ = 圍攻）
+  encirclementSides: number;
+  encirclementMult: number; // 圍攻傷害倍率（1 + 0.1 × (面數 − 1)，上限 1.3）
+  surrenderedGeneralIds: string[]; // 第六輪：勸降成功、當場投降的武將（戰後必定俘虜，不經隨機判定）
   turn: number;
   activeSide: 'attacker' | 'defender';
   weather: WeatherType;

@@ -461,17 +461,17 @@ export const FORMATIONS: Record<
     zhiReq?: number;
   }
 > = {
-  yulin: { id: 'yulin', name: '魚鱗陣', desc: '步兵防禦 +20%' },
-  fengshi: { id: 'fengshi', name: '鋒矢陣', desc: '騎兵攻擊 +25%，側面防 -15%' },
-  heyi: { id: 'heyi', name: '鶴翼陣', desc: '包夾連攜傷害 +20%' },
-  fangyuan: { id: 'fangyuan', name: '方圓陣', desc: '移速 -1，全防 +30%，抗計謀 +15%' },
-  changshe: { id: 'changshe', name: '長蛇陣', desc: '移速 +2（大地圖行軍 -30%），攻防 -10%' },
-  yanxing: { id: 'yanxing', name: '雁行陣', desc: '弓兵射程 +1' },
-  zhuixing: { id: 'zhuixing', name: '錐行陣', desc: '無視敵方阻擋區' },
+  yulin: { id: 'yulin', name: '魚鱗陣', desc: '步兵防禦 +20%｜剋鋒矢，被鶴翼剋' },
+  fengshi: { id: 'fengshi', name: '鋒矢陣', desc: '騎兵攻擊 +25%，側面防 -15%｜剋方圓、八卦，被魚鱗剋' },
+  heyi: { id: 'heyi', name: '鶴翼陣', desc: '包夾連攜傷害 +20%｜剋魚鱗，被長蛇、八卦剋' },
+  fangyuan: { id: 'fangyuan', name: '方圓陣', desc: '移速 -1，全防 +30%，抗計謀 +15%｜剋雁行，被鋒矢剋' },
+  changshe: { id: 'changshe', name: '長蛇陣', desc: '移速 +2（大地圖行軍 -30%），攻防 -10%｜剋鶴翼，被錐行、八卦剋' },
+  yanxing: { id: 'yanxing', name: '雁行陣', desc: '弓兵射程 +1｜剋錐行，被方圓剋' },
+  zhuixing: { id: 'zhuixing', name: '錐行陣', desc: '無視敵方阻擋區｜剋長蛇，被雁行剋' },
   bagua: {
     id: 'bagua',
     name: '八卦陣',
-    desc: '智力≥85解鎖：識破率 +25%，進陣敵軍每回合 25% 混亂',
+    desc: '智力≥85解鎖：識破率 +25%，進陣敵軍每回合 25% 混亂｜剋鶴翼、長蛇，被鋒矢剋',
     zhiReq: 85,
   },
 };

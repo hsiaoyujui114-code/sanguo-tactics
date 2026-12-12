@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
+import { getGeneralDeed } from '../data/deeds';
 import { GENERAL_SEEDS, getCommandCap, getShopPrice, UPGRADE_TASK_THRESHOLDS } from '../data/generals';
 import { canLearnStratagem, getMaxStratagemSlots, STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
-import { FactionEconomy, GameMode, General } from '../types/game';
+import { formatTroops } from '../utils/format';
+import { generalLocationLabel, isGeneralTransferring } from '../utils/transfer';
+import { GeneralAvatar } from './GeneralAvatar';
+import { FactionEconomy, GameMode, General, MapNode } from '../types/game';
 
 const GENERAL_NAME_MAP: Record<string, string> = Object.fromEntries(
   GENERAL_SEEDS.map((s) => [s.id, s.name])
@@ -14,6 +18,11 @@ interface GeneralsPanelProps {
   prisoners: General[];
   economy: FactionEconomy;
   shopSaleActive: boolean;
+  // 第五輪：調度要知道地圖（城名、路徑）與現在回合／時間
+  nodes: MapNode[];
+  turn: number;
+  nowMs: number;
+  onTransferGeneral: (generalId: string, destCityId: string) => void;
   onUpgradeGeneralGold: (generalId: string) => void;
   onBreakthroughRank: (generalId: string) => void;
   onToggleStratagem: (generalId: string, stratId: string) => void;
@@ -29,6 +38,10 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
   prisoners,
   economy,
   shopSaleActive,
+  nodes,
+  turn,
+  nowMs,
+  onTransferGeneral,
   onUpgradeGeneralGold,
   onBreakthroughRank,
   onToggleStratagem,
@@ -36,12 +49,16 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
   onHandlePrisoner,
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(generals[0]?.id || null);
+  const [transferDest, setTransferDest] = useState<Record<string, string>>({});
+  const ownCities = nodes.filter((n) => n.owner === economy.faction);
 
   return (
     <div className="panel-stack">
       <div className="section-label">麾下武將（{generals.length} 名）｜雙軌升級・官職突破・計謀與裝備</div>
+      <div className="hint-text">
+        📍 每位武將同一時間只在一個地方：出征只能從他所在的城出兵；要調去別城，選目的地、沿路走過去（每段路 1 回合／大亂鬥 15 秒），路上不能同時打仗。
+      </div>
       {generals.map((g) => {
-        // 直衝收費與 App 的 onUpgradeGeneralGold 一致：按武將身價 getShopPrice（良將 300／精銳 600／名將 1200），商店特價半價
         const baseCost = getShopPrice(g.priceTier);
         const levelCost = shopSaleActive ? Math.round(baseCost * 0.5) : baseCost;
         const canBreakthrough =
@@ -50,15 +67,20 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
           (g.rank === 2 && g.level >= 30);
         const maxSlots = getMaxStratagemSlots(g.stats.zhi);
         const isOpen = expandedId === g.id;
+        const transferring = isGeneralTransferring(g);
+        const location = generalLocationLabel(g, nodes, turn, nowMs, mode);
 
         return (
           <div key={g.id} className="gen-card">
             <div className="gen-head" onClick={() => setExpandedId(isOpen ? null : g.id)}>
+              {/* 第五輪：頭像——武將列表每個人都有頭像 */}
+              <GeneralAvatar generalId={g.id} name={g.name} faction={g.faction} primaryStat={g.primaryStat} size={44} />
               <div>
                 <strong>{g.name}</strong>{' '}
                 <span className="badge">Lv.{g.level}</span>{' '}
                 <span className="badge">{RANK_NAMES[g.rank]}</span>
                 {g.restTurns > 0 && <span className="badge warn">休養 {g.restTurns} 回</span>}
+                <div className="gen-location">📍 {location}</div>
               </div>
               <div className="gen-mini-stats">
                 武{g.stats.wu} 統{g.stats.tong} 智{g.stats.zhi} 政{g.stats.zheng} 魅{g.stats.mei}｜體{' '}
@@ -68,8 +90,48 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
 
             {isOpen && (
               <div className="gen-body">
+                {/* 第五輪：英勇事蹟 */}
+                <div className="sub-box">
+                  <div className="sub-title">🏅 英勇事蹟</div>
+                  <div className="deed-text">{g.title ? `「${g.title}」——` : ''}{getGeneralDeed(g.id)}</div>
+                </div>
+
+                {/* 第五輪：人員調動 */}
+                <div className="sub-box">
+                  <div className="sub-title">🚶 人員調動（{location}）</div>
+                  {transferring ? (
+                    <div className="hint-text">
+                      行軍中，不能再調動，也不能從別城出征。等他抵達目的地再說。
+                    </div>
+                  ) : (
+                    <div className="row-inline">
+                      <select
+                        value={transferDest[g.id] || ''}
+                        onChange={(e) => setTransferDest((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                      >
+                        <option value="">選要去的己方城…</option>
+                        {ownCities
+                          .filter((n) => n.id !== g.cityId)
+                          .map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.name}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        className="btn-secondary btn-sm"
+                        disabled={!transferDest[g.id]}
+                        onClick={() => transferDest[g.id] && onTransferGeneral(g.id, transferDest[g.id])}
+                      >
+                        調動前往
+                      </button>
+                    </div>
+                  )}
+                  <div className="hint-text">調動沿大地圖道路走，每經過一座城要 1 回合（大亂鬥 15 秒／段）。</div>
+                </div>
+
                 <div className="stat-pills">
-                  <span>統兵上限 {getCommandCap(g)}</span>
+                  <span>統兵上限 {formatTroops(getCommandCap(g))}</span>
                   <span>EXP {g.exp}/{g.level * 100}</span>
                   <span>忠誠 {g.loyalty}</span>
                 </div>
@@ -99,7 +161,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
                     <span>攻城 {g.tasks.siegesWon}/{UPGRADE_TASK_THRESHOLDS.siege}</span>
                     <span>單挑勝 {g.tasks.duelsWon}/{UPGRADE_TASK_THRESHOLDS.duelWin}</span>
                     <span>計謀命中 {g.tasks.stratagemsHit}/{UPGRADE_TASK_THRESHOLDS.stratagemHit}</span>
-                    <span>殲敵 {g.tasks.troopsKilled}/{UPGRADE_TASK_THRESHOLDS.kills}</span>
+                    <span>殲敵 {formatTroops(g.tasks.troopsKilled)}/{formatTroops(UPGRADE_TASK_THRESHOLDS.kills)}</span>
                   </div>
                 </div>
 
@@ -196,6 +258,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
           <div className="section-label">俘虜處置（{prisoners.length} 名）</div>
           {prisoners.map((p) => (
             <div key={p.id} className="prisoner-row">
+              <GeneralAvatar generalId={p.id} name={p.name} faction={p.faction} primaryStat={p.primaryStat} size={36} />
               <span>
                 <strong>{p.name}</strong>（武{p.stats.wu} 智{p.stats.zhi} 忠{p.loyalty}）
               </span>

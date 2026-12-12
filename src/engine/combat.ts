@@ -1,4 +1,5 @@
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
+import { getFormationCounterMult } from '../data/formations';
 import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
 import {
   BattleState,
@@ -184,7 +185,8 @@ export function getUnitAttackRange(unit: BattleUnit, terrain: TerrainType): { mi
 export function getTileMoveCost(
   terrain: TerrainType,
   unit: BattleUnit,
-  gateBreached: boolean
+  gateBreached: boolean,
+  elevationDiff = 0 // 第五輪：上坡（目的地比現在高）多耗 1 移動力，下坡不加
 ): number {
   const uDef = UNIT_MAP[unit.unitId];
   if (!uDef) return 1;
@@ -193,18 +195,18 @@ export function getTileMoveCost(
     if (gateBreached) return 1;
     return 99;
   }
+  let cost = 1;
   if (terrain === 'water') {
-    return uDef.category === 'navy' ? 1 : 3;
+    cost = uDef.category === 'navy' ? 1 : 3;
+  } else if (terrain === 'forest') {
+    cost = uDef.isWudang ? 1 : 2;
+  } else if (terrain === 'mountain') {
+    if (uDef.isWudang) cost = 1;
+    else if (uDef.category === 'cavalry') cost = 3;
+    else cost = 2;
   }
-  if (terrain === 'forest') {
-    return uDef.isWudang ? 1 : 2;
-  }
-  if (terrain === 'mountain') {
-    if (uDef.isWudang) return 1;
-    if (uDef.category === 'cavalry') return 3;
-    return 2;
-  }
-  return 1;
+  if (elevationDiff > 0) cost += elevationDiff; // 上坡更費力
+  return cost;
 }
 
 export function getReachableTiles(state: BattleState, unit: BattleUnit): Set<string> {
@@ -246,7 +248,13 @@ export function getReachableTiles(state: BattleState, unit: BattleUnit): Set<str
       const key = `${nx},${ny}`;
       if (occupiedByEnemy.has(key)) continue;
 
-      const stepCost = getTileMoveCost(state.terrain[ny][nx], unit, gateBreached);
+      const stepCost = getTileMoveCost(
+        state.terrain[ny][nx],
+        unit,
+        gateBreached,
+        // 第五輪：上坡多耗移動力（目的地高度 - 現在高度，只算正的）
+        Math.max(0, (state.elevation?.[ny]?.[nx] ?? 0) - (state.elevation?.[cur.y]?.[cur.x] ?? 0))
+      );
       if (stepCost >= 99) continue;
       const nextCost = cur.cost + stepCost;
       if (nextCost > maxMove) continue;
@@ -341,16 +349,23 @@ export function calculatePhysicalDamage(
     effectiveDef *= 1.25;
   }
 
-  // 傷害倍率 1.0：2000 兵民兵互打約 400–500 傷／次，數回合才分勝負；
-  // 與計謀（火攻約 700）與攻城（約 1200）在同一量級。舊值 ×22 會讓
-  // 普攻原始傷害破萬、被兵力上限截斷成「傷害＝守軍兵數」而一擊全滅。
-  let raw = (numerator / Math.max(10, effectiveDef)) * 1.0;
+  // 傷害倍率 1.8：第五輪兵力 ×10（2,000→20,000）後，兵力^0.75 只放大約 5.6 倍，
+  // 若倍率維持 1.0，一仗要打的回合數會變成約 1.8 倍；×1.8 補回來，
+  // 讓傷害／兵力比跟原來一樣（民兵互打約 400–500 傷／次變成約 4,000–5,000 傷／次，
+  // 對 2萬兵來說比例不變）。計謀固定傷害另外在 battleEngine ×10。
+  let raw = (numerator / Math.max(10, effectiveDef)) * 1.8;
 
   // Counter multiplier
   raw *= getCounterMultiplier(atkDef.category, defDef.category, attacker.unitId, defender.unitId);
 
   // Formation, morale（體力懲罰只在 getEffectiveStats 的屬性裡算一次，#43：不再重複乘 getStaminaDamageFactor）
   raw *= atkFormationMult;
+  // 第六輪：陣剋陣——讀 data/formations.ts 的相剋表（剋 1.25／被剋 0.8／無關 1.0）
+  raw *= getFormationCounterMult(attacker.formation, defender.formation);
+  // 第六輪：圍攻加成——攻方多面圍攻時傷害提升（守方被圍，倍率見 BattleState.encirclementMult）
+  if (attacker.side === 'attacker' && (state.encirclementMult ?? 1) > 1) {
+    raw *= state.encirclementMult;
+  }
   raw *= getMoraleAttackFactor(attacker);
 
   // Water modifiers
@@ -364,8 +379,13 @@ export function calculatePhysicalDamage(
   if (atkTerrain === 'forest') raw *= 1.1;
   if (atkTerrain === 'mountain') raw *= 1.1;
 
-  // High ground +15%
-  if (atkTerrain === 'mountain' && defTerrain !== 'mountain') {
+  // High ground：第五輪看每格高度（elevation），不只看是不是山地。
+  // 攻方比守方高 1 級 +15%，高 2 級 +25%；舊存檔／舊測試沒有 elevation 時退回山地判定。
+  const atkElev = state.elevation?.[attacker.y]?.[attacker.x] ?? (atkTerrain === 'mountain' ? 2 : 0);
+  const defElev = state.elevation?.[defender.y]?.[defender.x] ?? (defTerrain === 'mountain' ? 2 : 0);
+  if (atkElev > defElev) {
+    raw *= atkElev - defElev >= 2 ? 1.25 : 1.15;
+  } else if (atkTerrain === 'mountain' && defTerrain !== 'mountain') {
     raw *= 1.15;
   }
 

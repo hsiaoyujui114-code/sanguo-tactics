@@ -5,7 +5,16 @@ import { DiplomacyPanel } from './components/DiplomacyPanel';
 import { GeneralsPanel } from './components/GeneralsPanel';
 import { Lobby } from './components/Lobby';
 import { RecruitAndShopPanel } from './components/RecruitAndShopPanel';
+import { SaveLoadModal } from './components/SaveLoadModal';
+import { StatsModal } from './components/StatsModal';
 import { StrategicMap } from './components/StrategicMap';
+import { TutorialModal } from './components/TutorialModal';
+import { chooseAiMarch, chooseAiReinforce, encirclementSidesFor, garrisonTotal, pickAiUnitId, pickBestAiGenerals, quickEncirclementSides } from './utils/ai';
+import { formatTroops, formatTroopsWithUnit } from './utils/format';
+import { findCityPath, generalMarchBlockReason, settleTransfers, transferSeconds, transferTurns } from './utils/transfer';
+import { buildSaveData, deleteSave, listSaves, loadSave, saveGame, type SaveSlotInfo } from './utils/saveGame';
+import { isSoundEnabled, playSound, setSoundEnabled } from './utils/sound';
+import { listBattleReports, loadStats, recordBattleReport, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
 import {
   applyLevelUp,
@@ -17,7 +26,7 @@ import {
 import { createMapNodes, FACTION_META } from './data/maps';
 import { canLearnStratagem, getMaxStratagemSlots } from './data/stratagems';
 import { UNIT_MAP } from './data/units';
-import { BattleArmyMember, createBattleState, resolveFullAutoBattle } from './engine/battleEngine';
+import { addBattleReinforcements, BattleArmyMember, createBattleState, resolveFullAutoBattle } from './engine/battleEngine';
 import {
   BattleState,
   DefensePreset,
@@ -105,11 +114,22 @@ export function App() {
   const [editingPresetNodeId, setEditingPresetNodeId] = useState<string | null>(null);
   const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
   const [showQuestModal, setShowQuestModal] = useState<boolean>(false);
+  // 第四輪新功能：教學／存檔／戰績視窗、音效開關、連線在線人數
+  const [showTutorial, setShowTutorial] = useState<boolean>(false);
+  const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
+  const [saves, setSaves] = useState<SaveSlotInfo[]>([]);
+  const [showStats, setShowStats] = useState<boolean>(false);
+  const [careerStats, setCareerStats] = useState<CareerStats>(() => loadStats());
+  const [battleReports, setBattleReports] = useState<BattleReport[]>(() => listBattleReports());
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+  const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
+  const gameRecordedRef = useRef(false);
 
   // March composer state
-  const [marchGenId, setMarchGenId] = useState<string>('');
+  // 第六輪：出征可以帶多位武將（最多 5 位），不再只能派一個領軍
+  const [marchGenIds, setMarchGenIds] = useState<string[]>([]);
   const [marchUnitId, setMarchUnitId] = useState<string>('t1_militia');
-  const [marchTroops, setMarchTroops] = useState<number>(2000);
+  const [marchTroops, setMarchTroops] = useState<number>(20000);
   const [marchFormation, setMarchFormation] = useState<FormationId>('yulin');
   const [bypassPass, setBypassPass] = useState<boolean>(false);
 
@@ -138,19 +158,33 @@ export function App() {
       atkFormation: FormationId,
       isAutoDef: boolean,
       isAutoAtk?: boolean,
-      originNodeId?: string
+      originNodeId?: string,
+      encirclementSides?: number
     ) => void,
     pushLog: (() => {}) as (msg: string) => void, // 佔位值，見上方註解
     shopRefreshSec,
     capitalHoldSec,
     incomingAlert,
     marches,
+    battle: null as unknown as BattleState | null,
   });
 
   const wsIntentionalCloseRef = useRef(false);
   const wsReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsAttemptRef = useRef(0);
   const wsJoinRef = useRef<{ url: string; roomCode: string; faction: FactionId; maxPlayers: number } | null>(null);
+
+  // 第四輪：多人真正同步——把自己的行軍／戰鬥結果廣播給同房間的人。
+  // 只在連線已建立時送，沒連線就是本機單人，不影響遊戲。
+  const broadcastWs = (payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // 送不出去就算了
+    }
+  };
 
   // 連線伺服器：斷線自動重連（2s、4s、8s、16s、32s，最多 5 次）；收到非字串訊息直接忽略
   const connectWs = (url: string, roomCode: string, faction: FactionId, maxPlayers: number) => {
@@ -168,6 +202,8 @@ export function App() {
       setWsConnected(true);
       // 開房人數上限真的送給伺服器（伺服器端負責驗證與回傳 room_full）
       ws.send(JSON.stringify({ type: 'join', roomCode, faction, maxPlayers }));
+      // 第四輪：加入後打招呼，伺服器會回在線名單（presence）
+      ws.send(JSON.stringify({ type: 'presence', roomCode, faction }));
     };
     ws.onmessage = (ev) => {
       try {
@@ -182,6 +218,54 @@ export function App() {
         }
         if ((data.type === 'chat' || data.type === 'system') && typeof data.message === 'string') {
           pushLog(`[連線] ${data.message}`);
+          return;
+        }
+        // 第四輪：真正同步——別人的行軍、戰鬥結果、在線名單會寫進遊戲，
+        // 不再像以前只印聊天訊息就丟掉。
+        if (data.type === 'presence' && Array.isArray(data.players)) {
+          setOnlinePlayers(data.players as string[]);
+          return;
+        }
+        if (data.type === 'march' && typeof data.toNodeId === 'string' && typeof data.fromNodeId === 'string') {
+          const target = latestRef.current.nodes.find((n) => n.id === data.toNodeId);
+          if (target) {
+            pushLog(
+              `【連線】${FACTION_META[(data.owner as FactionId) || 'neutral']?.name ?? '友軍'}軍開赴 ${target.name}（${formatTroopsWithUnit(data.troops || 0)}）！`
+            );
+          }
+          // 大亂鬥：把別人的行軍真的加進本地行軍表，抵達時會照常開戰／增援，
+          // 而不是只看一條 log；已有的同一筆行軍不重複加。
+          if (
+            latestRef.current.config?.mode === 'battle_royale' &&
+            typeof data.id === 'string' &&
+            !latestRef.current.marches.some((m) => m.id === data.id)
+          ) {
+            setMarches((prev) => [
+              ...prev,
+              {
+                id: data.id,
+                fromNodeId: data.fromNodeId,
+                toNodeId: data.toNodeId,
+                owner: (data.owner as FactionId) || 'neutral',
+                generalIds: Array.isArray(data.generalIds) ? data.generalIds : [],
+                unitId: typeof data.unitId === 'string' ? data.unitId : 't1_militia',
+                troops: typeof data.troops === 'number' ? data.troops : 10000,
+                formation: (data.formation as FormationId) || 'yulin',
+                startTimeMs: typeof data.startTimeMs === 'number' ? data.startTimeMs : Date.now(),
+                arriveTimeMs: typeof data.arriveTimeMs === 'number' ? data.arriveTimeMs : Date.now() + 20000,
+              },
+            ]);
+          }
+          return;
+        }
+        if (data.type === 'battle_result' && typeof data.targetNodeId === 'string') {
+          const target = latestRef.current.nodes.find((n) => n.id === data.targetNodeId);
+          pushLog(
+            `【連線】${target?.name ?? '某城'} 戰鬥結束：${
+              data.winner === 'attacker' ? '攻方獲勝' : data.winner === 'defender' ? '守方獲勝' : '平手'
+            }（攻損 ${data.attackerLosses ?? 0}／守損 ${data.defenderLosses ?? 0}）。`
+          );
+          return;
         }
       } catch {
         // ignore
@@ -244,10 +328,10 @@ export function App() {
         gold: cfg.mode === 'battle_royale' ? 1200 : 1000,
         food: 1200,
         troopPool: {
-          t1_militia: 4000,
-          t1_light_cav: 1500,
-          t1_short_bow: 1500,
-          t2_heavy_spear: 1000,
+          t1_militia: 40000,
+          t1_light_cav: 15000,
+          t1_short_bow: 15000,
+          t2_heavy_spear: 10000,
         },
         actionPoints: 3,
         maxActionPoints: 3,
@@ -278,10 +362,19 @@ export function App() {
 
     setConfig(cfg);
     setNodes(startNodes);
-    setGenerals(initGens);
+    // 第五輪：武將一開始就有人在的城——玩家武將駐守起始城，AI 武將駐守該勢力第一座城；
+    // 之後出征、調動、戰後都會更新 cityId，同一時間一位武將只在一個地方。
+    const firstCityOf = (f: FactionId) => startNodes.find((n) => n.owner === f)?.id || null;
+    setGenerals(
+      initGens.map((g) => ({
+        ...g,
+        cityId: g.faction === cfg.playerFaction ? playerCity?.id || null : firstCityOf(g.faction),
+        transfer: null,
+      }))
+    );
     setEconomies(initEcon);
     setSelectedNodeId(playerCity?.id || initNodes[0].id);
-    setMarchGenId(starterGens[0]?.id || '');
+    setMarchGenIds(starterGens[0] ? [starterGens[0].id] : []);
     setTurn(1);
     setWeather('sunny');
     setActiveEvent(null);
@@ -302,10 +395,77 @@ export function App() {
     ]);
 
     brSecRef.current = 0;
+    gameRecordedRef.current = false;
     disconnectWs();
     if (cfg.wsUrl) {
       connectWs(cfg.wsUrl, cfg.roomCode, cfg.playerFaction, cfg.maxPlayers);
     }
+  };
+
+  // 第四輪：存檔／讀檔
+  const doSave = (slotId: string) => {
+    if (!config) return;
+    const ok = saveGame(
+      slotId,
+      buildSaveData({
+        config,
+        nodes,
+        generals,
+        economies,
+        turn,
+        weather,
+        marches,
+        shopSlots,
+        gachaPity,
+        logs,
+      })
+    );
+    pushLog(ok ? `【存檔】已存到 ${slotId === 'autosave' ? '自動存檔' : slotId}。` : '【存檔】存檔失敗（瀏覽器儲存空間不足？）。');
+    playSound(ok ? 'coin' : 'error');
+    setSaves(listSaves());
+  };
+
+  const doLoadSave = (slotId: string) => {
+    const data = loadSave(slotId);
+    if (!data) {
+      pushLog('【讀檔】這個存檔是空的或已損壞。');
+      return;
+    }
+    disconnectWs();
+    setConfig(data.config);
+    setNodes(data.nodes);
+    setGenerals(data.generals);
+    setEconomies(data.economies);
+    setSelectedNodeId(data.nodes.find((n) => n.owner === data.config.playerFaction)?.id || data.nodes[0]?.id || null);
+    setMarchGenIds([data.generals.find((g) => g.owned && g.faction === data.config.playerFaction)?.id || ''].filter(Boolean));
+    setTurn(data.turn);
+    setWeather(data.weather);
+    setActiveEvent(null);
+    setRelations([]);
+    setMarches(data.marches || []);
+    setShopSlots(data.shopSlots || []);
+    setShopRefreshSec(60);
+    setGachaPity(data.gachaPity || 0);
+    setCapitalHoldSec(0);
+    // 大亂鬥讀檔後計時重算：免戰保護從讀檔當下重新起算 180 秒，避免讀到一半的保護期直接結束
+    setMatchStartMs(Date.now());
+    setNowMs(Date.now());
+    setBattle(null);
+    setWinnerBanner(null);
+    setLogs(data.logs || [`讀檔成功！繼續第 ${data.turn} 回合。`]);
+    brSecRef.current = 0;
+    gameRecordedRef.current = false;
+    setSaveLoadMode(null);
+    pushLog(`【讀檔】已讀取 ${slotId === 'autosave' ? '自動存檔' : slotId}，繼續第 ${data.turn} 回合。`);
+    playSound('coin');
+    if (data.config.wsUrl) {
+      connectWs(data.config.wsUrl, data.config.roomCode, data.config.playerFaction, data.config.maxPlayers);
+    }
+  };
+
+  const openSaveLoad = (mode: 'save' | 'load') => {
+    setSaves(listSaves());
+    setSaveLoadMode(mode);
   };
 
   useEffect(() => {
@@ -321,6 +481,51 @@ export function App() {
 
   const playerFaction = config?.playerFaction || 'shu';
   const playerEcon = economies[playerFaction];
+
+  // 第四輪：對局結算記一筆生涯戰績（只記一次），勝／敗播音效
+  useEffect(() => {
+    if (!winnerBanner || !config || gameRecordedRef.current) return;
+    gameRecordedRef.current = true;
+    const won = winnerBanner.startsWith('勝利') || winnerBanner.startsWith('大獲全勝');
+    const sieges = generals
+      .filter((g) => g.faction === playerFaction)
+      .reduce((s, g) => s + g.tasks.siegesWon, 0);
+    const duels = generals
+      .filter((g) => g.faction === playerFaction)
+      .reduce((s, g) => s + g.tasks.duelsWon, 0);
+    setCareerStats(
+      recordGameResult({
+        won,
+        kills: playerEcon?.kills ?? 0,
+        siegesWon: sieges,
+        duelsWon: duels,
+        score: playerEcon?.score ?? playerEcon?.kills ?? 0,
+      })
+    );
+    playSound(won ? 'victory' : 'defeat');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [winnerBanner]);
+
+  // 第四輪：快速遊戲每回合結束自動存檔（大亂鬥行軍多、狀態變化快，不自動存，只手動存）
+  useEffect(() => {
+    if (!config || config.mode !== 'quick' || turn <= 1 || winnerBanner) return;
+    saveGame(
+      'autosave',
+      buildSaveData({
+        config,
+        nodes,
+        generals,
+        economies,
+        turn,
+        weather,
+        marches,
+        shopSlots,
+        gachaPity,
+        logs,
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turn]);
 
   const ownedPlayerGenerals = useMemo(() => {
     if (!config) return [];
@@ -376,7 +581,8 @@ export function App() {
     atkFormation: FormationId,
     isAutoDef: boolean,
     isAutoAtk = false,
-    originNodeId?: string
+    originNodeId?: string,
+    encirclementSides?: number // 第六輪：圍攻面數（不傳 = 單面）
   ) => {
     const attackers: BattleArmyMember[] = atkGenIds
       .map((gid) => generals.find((g) => g.id === gid))
@@ -384,7 +590,7 @@ export function App() {
       .map((g, idx, arr) => ({
         general: g,
         unitId: atkUnitId,
-        troops: Math.max(200, Math.round(atkTroops / arr.length)),
+        troops: Math.max(2000, Math.round(atkTroops / arr.length)),
         formation: atkFormation,
       }));
 
@@ -392,7 +598,7 @@ export function App() {
       attackers.push({
         general: makeMilitiaGeneral(),
         unitId: atkUnitId,
-        troops: Math.max(500, atkTroops),
+        troops: Math.max(5000, atkTroops),
         formation: atkFormation,
       });
     }
@@ -411,7 +617,7 @@ export function App() {
       });
       const poolAvailable = Math.min(
         defPreset.maxTroops,
-        Object.values(playerEcon.troopPool).reduce((s, v) => s + v, 0) || 1000
+        Object.values(playerEcon.troopPool).reduce((s, v) => s + v, 0) || 10000
       );
       const chosenGens = ordered
         .slice(0, 2)
@@ -428,16 +634,16 @@ export function App() {
       const aiDefGens = generals.filter((g) => g.faction === targetNode.owner && !g.capturedBy).slice(0, 2);
       if (defTotal <= 0 && targetNode.owner === playerFaction) {
         // Unprotected city penalty: only 500 T1 militia!
-        defenders = [{ general: makeMilitiaGeneral(), unitId: 't1_militia', troops: 500 }];
+        defenders = [{ general: makeMilitiaGeneral(), unitId: 't1_militia', troops: 5000 }];
       } else {
         defenders = (aiDefGens.length > 0 ? aiDefGens : [makeMilitiaGeneral()]).map((g, _, arr) => ({
           general: g,
           unitId: Object.keys(targetNode.garrisonTroops)[0] || 't1_militia',
-          troops: Math.max(500, Math.round((defTotal || 1500) / arr.length)),
+          troops: Math.max(5000, Math.round((defTotal || 15000) / arr.length)),
         }));
       }
     } else {
-      const neutralTotal = Object.values(targetNode.garrisonTroops).reduce((s, v) => s + v, 0) || 800;
+      const neutralTotal = Object.values(targetNode.garrisonTroops).reduce((s, v) => s + v, 0) || 8000;
       defenders = [{ general: makeMilitiaGeneral(), unitId: 't1_militia', troops: neutralTotal }];
     }
 
@@ -456,6 +662,7 @@ export function App() {
       isAutoDefender: isAutoDef,
       defensePreset: defPreset,
       originNodeId,
+      encirclementSides,
       moraleBonus: { attacker: emperorMorale(atkFaction), defender: emperorMorale(targetNode.owner) },
     });
 
@@ -483,7 +690,7 @@ export function App() {
     if (updated.tasks.siegesWon >= T.siege) grant('siege', `累計攻城 ${T.siege} 次`);
     if (updated.tasks.duelsWon >= T.duelWin) grant('duel', `單挑勝 ${T.duelWin} 次`);
     if (updated.tasks.stratagemsHit >= T.stratagemHit) grant('stratagem', `計謀命中 ${T.stratagemHit} 次`);
-    if (updated.tasks.troopsKilled >= T.kills) grant('kills', `累計殲敵 ${T.kills.toLocaleString()} 兵`);
+    if (updated.tasks.troopsKilled >= T.kills) grant('kills', `累計殲敵 ${formatTroops(T.kills)}`);
     return { general: updated, logs };
   };
 
@@ -540,10 +747,10 @@ export function App() {
           return {
             ...n,
             owner: finalBattle.attackerFaction,
-            gateHp: Math.max(500, Math.round(n.maxGateHp * 0.5)),
-            wallHp: Math.max(1000, Math.round(n.maxWallHp * 0.6)),
+            gateHp: Math.max(5000, Math.round(n.maxGateHp * 0.5)),
+            wallHp: Math.max(10000, Math.round(n.maxWallHp * 0.6)),
             garrisonTroops:
-              Object.keys(attackerSurvivors).length > 0 ? attackerSurvivors : { t1_militia: 500 },
+              Object.keys(attackerSurvivors).length > 0 ? attackerSurvivors : { t1_militia: 5000 },
             hasTreasureBox: false,
           };
         }
@@ -646,6 +853,15 @@ export function App() {
           // 舊寫法只靠關閉單挑視窗回報，戰鬥因單挑傷害結束、玩家先點「確認戰果」時勝場就丟了
           duelsWon: updated.tasks.duelsWon + (finalBattle.duelWinsByGeneral[g.id] || 0),
         };
+        // 第五輪：參戰武將的位置結算——打完仗人就在戰場城：攻下城的攻方武將駐守新城，
+        // 戰敗的攻方回出發城，守方留在本城；行軍標記清除（人已經到了，不再是「在路上」）。
+        updated.transfer = null;
+        if (bu.side === 'attacker') {
+          if (atkWon) updated.cityId = finalBattle.targetNodeId;
+          else if (finalBattle.originNodeId) updated.cityId = finalBattle.originNodeId;
+        } else {
+          updated.cityId = finalBattle.targetNodeId;
+        }
         if ((finalBattle.duelWinsByGeneral[g.id] || 0) > 0) {
           battleLogs.push(
             `【單挑】${g.name} 本戰單挑獲勝 ${finalBattle.duelWinsByGeneral[g.id]} 次！（累計 ${updated.tasks.duelsWon} 勝）`
@@ -682,9 +898,41 @@ export function App() {
       isDraw
         ? `【戰報】雙方同歸於盡，平手！${finalBattle.targetNodeName} 仍由 ${FACTION_META[finalBattle.defenderFaction].name} 守住。`
         : atkWon
-        ? `【戰報】${FACTION_META[finalBattle.attackerFaction].name} 攻克 ${finalBattle.targetNodeName}！（攻損 ${summary.attackerLosses}／守損 ${summary.defenderLosses}）`
+        ? `【戰報】${FACTION_META[finalBattle.attackerFaction].name} 攻克 ${finalBattle.targetNodeName}！（攻損 ${formatTroops(summary.attackerLosses)}／守損 ${formatTroops(summary.defenderLosses)}）`
         : `【戰報】${FACTION_META[finalBattle.defenderFaction].name} 成功守住 ${finalBattle.targetNodeName}！`
     );
+
+    // 第四輪：戰報存起來（戰績視窗可回看、可匯出 JSON），戰鬥結果廣播給同房玩家，
+    // 玩家參戰的勝負播音效。
+    setBattleReports(
+      recordBattleReport({
+        id: `report_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        at: Date.now(),
+        mode: config?.mode ?? 'quick',
+        nodeName: finalBattle.targetNodeName,
+        attackerFaction: finalBattle.attackerFaction,
+        defenderFaction: finalBattle.defenderFaction,
+        winner: finalBattle.winner ?? 'draw',
+        attackerLosses: summary.attackerLosses,
+        defenderLosses: summary.defenderLosses,
+        capturedGeneralIds: summary.capturedGeneralIds,
+        goldLooted: summary.goldLooted,
+        logLines: finalBattle.logs.slice(-20),
+      })
+    );
+    broadcastWs({
+      type: 'battle_result',
+      targetNodeId: finalBattle.targetNodeId,
+      targetNodeName: finalBattle.targetNodeName,
+      attackerFaction: finalBattle.attackerFaction,
+      defenderFaction: finalBattle.defenderFaction,
+      winner: finalBattle.winner ?? 'draw',
+      attackerLosses: summary.attackerLosses,
+      defenderLosses: summary.defenderLosses,
+    });
+    if (finalBattle.attackerFaction === playerFaction || finalBattle.defenderFaction === playerFaction) {
+      playSound(atkWon === (finalBattle.attackerFaction === playerFaction) && !isDraw ? 'victory' : isDraw ? 'click' : 'defeat');
+    }
 
     // 戰後若玩家失去所有城池，立即判敗（不只在回合結束時檢查）
     if (!nextNodes.some((n) => n.owner === playerFaction)) {
@@ -712,6 +960,7 @@ export function App() {
     capitalHoldSec,
     incomingAlert,
     marches,
+    battle, // 第六輪：大亂鬥行軍抵達時要看有沒有正在打的仗（援軍加入）
   };
 
   useEffect(() => {
@@ -730,6 +979,29 @@ export function App() {
         : 0;
       // 大亂鬥參戰勢力以 FACTION_META 為準（含南蠻），不用寫死四勢力
       const brFactions = (Object.keys(FACTION_META) as FactionId[]).filter((f) => f !== 'neutral');
+
+      // 0. 第五輪：調度抵達（大亂鬥即時）——時間到了的武將進駐目的城
+      // （放在體力恢復等功能更新之前，整包寫入才不會蓋掉它們）
+      {
+        const { generals: nextGens, arrived } = settleTransfers(L.generals, 0, now, 'battle_royale');
+        if (arrived.length > 0) {
+          setGenerals(nextGens);
+          L.generals = nextGens;
+          setNodes((prev) =>
+            prev.map((n) => {
+              const inc = arrived.filter((a) => a.destCityId === n.id && a.unitId && (a.troops ?? 0) > 0);
+              if (inc.length === 0) return n;
+              const garrison = { ...n.garrisonTroops };
+              for (const a of inc) garrison[a.unitId!] = (garrison[a.unitId!] || 0) + (a.troops ?? 0);
+              return { ...n, garrisonTroops: garrison };
+            })
+          );
+          for (const a of arrived) {
+            const destName = L.nodes.find((n) => n.id === a.destCityId)?.name ?? '';
+            L.pushLog(`【調動抵達】${a.general.name} 已抵達${destName}。`);
+          }
+        }
+      }
 
       // 1. Every 5s: Resource settlement for all factions + BR victory checks
       if (secCounter % 5 === 0) {
@@ -784,7 +1056,7 @@ export function App() {
             return next;
           });
           if (top.f === L.playerFaction) {
-            setWinnerBanner(`勝利！30 分鐘積分結算第一（${top.score} 分：${top.cities} 城＋殲敵 ${top.kills}）！`);
+            setWinnerBanner(`勝利！30 分鐘積分結算第一（${top.score} 分：${top.cities} 城＋殲敵 ${formatTroops(top.kills)}）！`);
           } else {
             setWinnerBanner(`對局結束：30 分鐘積分結算，${FACTION_META[top.f].name} 以 ${top.score} 分奪冠（我方第 ${myRank} 名）。`);
           }
@@ -906,12 +1178,18 @@ export function App() {
                   : n
               )
             );
-            L.pushLog(`部隊抵達友城 ${target.name}，守軍 +${m.troops}。`);
+            L.pushLog(`部隊抵達友城 ${target.name}，守軍 +${formatTroopsWithUnit(m.troops)}。`);
+            // 第五輪：友軍行軍抵達，武將進駐該城、行軍標記清除
+            setGenerals((prev) =>
+              prev.map((g) =>
+                m.generalIds.includes(g.id) ? { ...g, cityId: target.id, transfer: null } : g
+              )
+            );
           } else if (target.owner === L.playerFaction && m.owner !== L.playerFaction) {
             // 敵軍來襲：已有警報在等處理時不覆蓋舊警報（舊的會憑空消失），改由自動防禦立即迎戰
             if (alertActive || alertSetThisTick) {
               L.pushLog(`⚠️ 另一路${FACTION_META[m.owner].name} 軍同時兵臨 ${target.name}，自動防禦立即迎戰！`);
-              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId);
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
             } else {
               setIncomingAlert({
                 id: m.id,
@@ -928,9 +1206,35 @@ export function App() {
               L.pushLog(`⚠️ 【十秒警報】${FACTION_META[m.owner].name} 軍兵臨 ${target.name}！`);
             }
           } else if (m.owner === L.playerFaction) {
-            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId);
+            // 第六輪：同一座城正在開戰、又是同一方進攻時，遲到的行軍直接加入同一場戰鬥當援軍，
+            // 不再另開一場戰鬥（多面圍攻的第二路就是這樣會師的）
+            const openBattle = L.battle;
+            if (
+              openBattle &&
+              !openBattle.finished &&
+              openBattle.targetNodeId === target.id &&
+              openBattle.attackerFaction === m.owner
+            ) {
+              const members: BattleArmyMember[] = m.generalIds
+                .map((gid) => L.generals.find((g) => g.id === gid))
+                .filter((g): g is General => Boolean(g))
+                .map((g, idx, arr) => ({
+                  general: g,
+                  unitId: m.unitId,
+                  troops: Math.max(2000, Math.round(m.troops / arr.length)),
+                  formation: m.formation,
+                }));
+              if (members.length > 0) {
+                setBattle((prev) =>
+                  prev ? addBattleReinforcements(prev, 'attacker', m.owner, members) : prev
+                );
+                L.pushLog(`【援軍會師】${members.map((x) => x.general.name).join('、')} 抵達 ${target.name}，加入正在進行的戰鬥！`);
+              }
+            } else {
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
+            }
           } else {
-            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId);
+            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
           }
         } else {
           remaining.push(m);
@@ -938,49 +1242,80 @@ export function App() {
       }
       setMarches(remaining);
 
-      // 7. Occasional AI march in Battle Royale (every 22s)
+      // 7. AI march in Battle Royale (every 22s) — 第四輪重寫：
+      // 舊寫法全場 22 秒只出一支隨機 1500 民兵，難怪實測 6 分鐘看起來像沒動。
+      // 新寫法：每個 AI 勢力每 22 秒各決策一次（utils/ai.ts 的 chooseAiMarch），
+      // 目標按「最近／最弱優先」評分：中立弱城 > 玩家弱城 > 其他 AI 弱城，
+      // 兵力按目標守軍 scaling，不再固定 1500；沒目標就增援自己最弱的城。
+      // 計時器本身（brSecRef＋latestRef）是上一輪修好的，這裡只換決策。
       if (secCounter % 22 === 0 && cfg.fillWithAi) {
-        const aiNodes = L.nodes.filter((n) => n.owner !== 'neutral' && n.owner !== L.playerFaction);
-        if (aiNodes.length > 0) {
-          const from = aiNodes[Math.floor(Math.random() * aiNodes.length)];
-          const targets = from.neighbors
-            .map((id) => L.nodes.find((n) => n.id === id))
-            .filter((n): n is MapNode => Boolean(n && n.owner !== from.owner));
-          // Respect 3-min newbie protection
-          const neutralOnly = protSec > 0 ? targets.filter((t) => t.owner === 'neutral') : targets;
-          // 停戰／同盟期間 AI 不進攻玩家城池（DIPLOMACY_EFFECTS.truce.blocksAttackTurns）
-          const validTargets = DIPLOMACY_EFFECTS.truce.blocksAttackTurns
-            ? neutralOnly.filter((t) => {
-                if (t.owner !== L.playerFaction) return true;
-                return !L.relations.some(
-                  (r) =>
-                    (r.status === 'truce' || r.status === 'ally') &&
-                    ((r.factionA === from.owner && r.factionB === L.playerFaction) ||
-                      (r.factionB === from.owner && r.factionA === L.playerFaction)) &&
-                    (r.untilMs === undefined || now < r.untilMs)
-                );
-              })
-            : neutralOnly;
-          if (validTargets.length > 0) {
-            const to = validTargets[Math.floor(Math.random() * validTargets.length)];
-            const aiGen = L.generals.find((g) => g.faction === from.owner && !g.capturedBy);
-            setMarches((prev) => [
-              ...prev,
-              {
-                id: `ai_m_${now}`,
-                fromNodeId: from.id,
-                toNodeId: to.id,
-                owner: from.owner,
-                generalIds: aiGen ? [aiGen.id] : [],
-                unitId: 't1_militia',
-                troops: 1500,
+        const newMarches: MarchOrder[] = [];
+        for (const aiFaction of brFactions) {
+          if (aiFaction === L.playerFaction) continue;
+          if (!L.nodes.some((n) => n.owner === aiFaction)) continue;
+          // 停戰／同盟期間不進攻玩家城池；免戰保護期內只打中立城
+          const atPeaceWithPlayer = L.relations.some(
+            (r) =>
+              (r.status === 'truce' || r.status === 'ally') &&
+              ((r.factionA === aiFaction && r.factionB === L.playerFaction) ||
+                (r.factionB === aiFaction && r.factionA === L.playerFaction)) &&
+              (r.untilMs === undefined || now < r.untilMs)
+          );
+          const decision = chooseAiMarch({
+            nodes: L.nodes,
+            generals: L.generals,
+            aiFaction,
+            playerFaction: L.playerFaction,
+            allowAttackPlayer: protSec === 0 && !atPeaceWithPlayer,
+          });
+          if (decision) {
+            const from = L.nodes.find((n) => n.id === decision.fromId);
+            const to = L.nodes.find((n) => n.id === decision.toId);
+            if (!from || !to) continue;
+            // 第六輪：AI 行軍也帶多位武將（前 2 名），抵達後同一場戰鬥一起上
+            const aiGens = pickBestAiGenerals(L.generals, aiFaction, 2);
+            const unitId = pickAiUnitId(from);
+            const targetGarrison = garrisonTotal(to);
+            const troops = Math.max(15000, Math.min(35000, Math.round(targetGarrison * 1.1) + 5000));
+            newMarches.push({
+              id: `ai_m_${now}_${aiFaction}`,
+              fromNodeId: from.id,
+              toNodeId: to.id,
+              owner: aiFaction,
+              generalIds: aiGens.map((g) => g.id),
+              unitId,
+              troops,
+              formation: 'yulin',
+              startTimeMs: now,
+              arriveTimeMs: now + 20000,
+            });
+            L.pushLog(
+              `【AI 動向】${FACTION_META[aiFaction].name} 軍開赴 ${to.name}（${formatTroopsWithUnit(troops)}，${decision.reason}）。`
+            );
+          } else {
+            // 沒目標可打：增援自己最弱的城（行軍抵達友城會併入守軍）
+            const reinforce = chooseAiReinforce({ nodes: L.nodes, aiFaction });
+            if (reinforce) {
+              const to = L.nodes.find((n) => n.id === reinforce.toId);
+              newMarches.push({
+                id: `ai_r_${now}_${aiFaction}`,
+                fromNodeId: reinforce.fromId,
+                toNodeId: reinforce.toId,
+                owner: aiFaction,
+                generalIds: [],
+                unitId: reinforce.unitId,
+                troops: reinforce.troops,
                 formation: 'yulin',
                 startTimeMs: now,
-                arriveTimeMs: now + 20000,
-              },
-            ]);
+                arriveTimeMs: now + 15000,
+              });
+              L.pushLog(
+                `【AI 動向】${FACTION_META[aiFaction].name} 軍調兵 ${formatTroopsWithUnit(reinforce.troops)} 增援 ${to?.name ?? '己方城池'}。`
+              );
+            }
           }
         }
+        if (newMarches.length > 0) setMarches((prev) => [...prev, ...newMarches]);
       }
     }, 1000);
 
@@ -1051,13 +1386,13 @@ export function App() {
           n.id === selectedNode.id
             ? {
                 ...n,
-                gateHp: Math.min(n.maxGateHp, n.gateHp + 800),
-                wallHp: Math.min(n.maxWallHp, n.wallHp + 1200),
+                gateHp: Math.min(n.maxGateHp, n.gateHp + 8000),
+                wallHp: Math.min(n.maxWallHp, n.wallHp + 12000),
               }
             : n
         )
       );
-      pushLog(`【修城】${selectedNode.name} 城門 +800 HP、城牆 +1200 HP。`);
+      pushLog(`【修城】${selectedNode.name} 城門 +8000 HP、城牆 +12000 HP。`);
     } else if (type === 'rest') {
       setGenerals((prev) =>
         prev.map((g) =>
@@ -1091,7 +1426,108 @@ export function App() {
         )
       );
       const total = Object.values(selectedNode.garrisonTroops).reduce((s, v) => s + v, 0);
-      pushLog(`【偵察】${selectedNode.name} 守軍兵力約 ${total} 人。`);
+      pushLog(`【偵察】${selectedNode.name} 守軍兵力約 ${formatTroopsWithUnit(total)}。`);
+    }
+  };
+
+  // 第五輪：武將調動（只調人、不帶大部隊）：選任意一座城，沿路走過去。
+  // 例如諸葛亮在長安，要去許昌：長安→潼關→洛陽→許昌，3 回合後到；路上不能同時出征。
+  const handleTransferGeneral = (generalId: string, destCityId: string) => {
+    const gen = generals.find((g) => g.id === generalId);
+    if (!gen || !gen.owned || gen.faction !== playerFaction) return;
+    if (!gen.cityId) {
+      pushLog(`【調動】${gen.name} 目前未駐守任何城池，無法調動。`);
+      return;
+    }
+    if (gen.cityId === destCityId) {
+      pushLog(`【調動】${gen.name} 已經在${nodes.find((n) => n.id === destCityId)?.name ?? ''}。`);
+      return;
+    }
+    if (gen.transfer) {
+      pushLog(`【調動】${gen.name} 正在行軍中，等他先抵達再調。`);
+      return;
+    }
+    if (gen.restTurns > 0) {
+      pushLog(`【調動】${gen.name} 休養中（剩 ${gen.restTurns} 回合），不能調動。`);
+      return;
+    }
+    const path = findCityPath(nodes, gen.cityId, destCityId);
+    if (!path) {
+      pushLog(`【調動】${gen.name} 所在城與目的地之間沒有道路相連。`);
+      return;
+    }
+    if (config.mode === 'quick' && !consumeAp(1)) return;
+    const fromName = nodes.find((n) => n.id === gen.cityId)?.name ?? '';
+    const destName = nodes.find((n) => n.id === destCityId)?.name ?? '';
+    const pathNames = path.map((id) => nodes.find((n) => n.id === id)?.name || id).join('→');
+    if (config.mode === 'battle_royale') {
+      const sec = transferSeconds(path);
+      setGenerals((prev) =>
+        prev.map((g) =>
+          g.id === gen.id
+            ? {
+                ...g,
+                transfer: {
+                  fromCityId: gen.cityId!,
+                  toCityId: destCityId,
+                  path,
+                  arriveAtMs: Date.now() + sec * 1000,
+                },
+              }
+            : g
+        )
+      );
+      pushLog(`【調動】${gen.name} 從${fromName}前往${destName}（${pathNames}），約 ${sec} 秒後抵達。`);
+    } else {
+      const turns = transferTurns(path);
+      setGenerals((prev) =>
+        prev.map((g) =>
+          g.id === gen.id
+            ? {
+                ...g,
+                transfer: {
+                  fromCityId: gen.cityId!,
+                  toCityId: destCityId,
+                  path,
+                  arriveTurn: turn + turns,
+                },
+              }
+            : g
+        )
+      );
+      pushLog(`【調動】${gen.name} 從${fromName}前往${destName}（${pathNames}），${turns} 回合後抵達。`);
+    }
+  };
+
+  // 第五輪：調度抵達結算——人進目的城、隨行兵力進駐目的城守軍（快速＋大亂鬥共用）。
+  // 注意：呼叫端要放在其他 setGenerals 功能更新之前，否則整包寫入會蓋掉休養／體力遞減。
+  const settleArrivedTransfers = (
+    gens: General[],
+    atTurn: number,
+    atMs: number,
+    mode: 'quick' | 'battle_royale',
+    nodeList: MapNode[]
+  ) => {
+    const { generals: nextGens, arrived } = settleTransfers(gens, atTurn, atMs, mode);
+    if (arrived.length === 0) return;
+    setGenerals(nextGens);
+    latestRef.current.generals = nextGens;
+    setNodes((prev) =>
+      prev.map((n) => {
+        const inc = arrived.filter((a) => a.destCityId === n.id && a.unitId && (a.troops ?? 0) > 0);
+        if (inc.length === 0) return n;
+        const garrison = { ...n.garrisonTroops };
+        for (const a of inc) garrison[a.unitId!] = (garrison[a.unitId!] || 0) + (a.troops ?? 0);
+        return { ...n, garrisonTroops: garrison };
+      })
+    );
+    for (const a of arrived) {
+      const destName = nodeList.find((n) => n.id === a.destCityId)?.name ?? '';
+      pushLog(
+        `【調動抵達】${a.general.name} 已抵達${destName}。${
+          a.unitId && (a.troops ?? 0) > 0 ? `隨行 ${formatTroopsWithUnit(a.troops ?? 0)} 進駐守軍。` : ''
+        }`
+      );
     }
   };
 
@@ -1120,31 +1556,41 @@ export function App() {
       return;
     }
 
-    const gen = ownedPlayerGenerals.find((g) => g.id === marchGenId) || ownedPlayerGenerals[0];
-    if (!gen) {
+    // 第六輪：打一座城可以帶多位武將——出征隊伍 = 勾選的武將（最多 5 位），
+    // 兵力在隊伍裡平分；每位武將都要通過第五輪的單一位置檢查（在別處／行軍中的不能加入）。
+    const selectedGens = marchGenIds
+      .map((id) => ownedPlayerGenerals.find((g) => g.id === id))
+      .filter((g): g is General => Boolean(g));
+    const gens = selectedGens.length > 0 ? selectedGens : ownedPlayerGenerals.slice(0, 1);
+    if (gens.length === 0) {
       pushLog('沒有可用武將出征！');
       return;
     }
-    if (gen.restTurns > 0) {
-      pushLog(`${gen.name} 體力歸零休養中（剩 ${gen.restTurns} 回合）。`);
-      return;
+    for (const g of gens) {
+      const blockReason = generalMarchBlockReason(g, selectedNode.id, nodes, turn, nowMs, config.mode);
+      if (blockReason) {
+        pushLog(`【出征】${g.name}：${blockReason}`);
+        return;
+      }
     }
     const available = playerEcon.troopPool[marchUnitId] || 0;
     // 出征兵力同時受總兵池與出發城守軍限制：部隊是從該城實際開出去的，
     // 不能只扣總池、讓出發城守軍永遠不變（實測漢中恆 2300 就是這個缺口）
     const garrisonAvailable = selectedNode.garrisonTroops[marchUnitId] || 0;
-    const troops = Math.min(available, garrisonAvailable, marchTroops, getCommandCap(gen));
-    if (troops < 200) {
+    const totalCap = gens.reduce((s, g) => s + getCommandCap(g), 0);
+    const troops = Math.min(available, garrisonAvailable, marchTroops, totalCap);
+    if (troops < 2000) {
       pushLog(
-        garrisonAvailable < 200
-          ? `${selectedNode.name} 城內 ${UNIT_MAP[marchUnitId]?.name} 守軍僅 ${garrisonAvailable}，不足出兵（請先調兵或徵兵入城）。`
-          : `總兵力池中 ${UNIT_MAP[marchUnitId]?.name} 兵力不足（目前 ${available}）。請先徵兵！`
+        garrisonAvailable < 2000
+          ? `${selectedNode.name} 城內 ${UNIT_MAP[marchUnitId]?.name} 守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，不足出兵（請先調兵或徵兵入城）。`
+          : `總兵力池中 ${UNIT_MAP[marchUnitId]?.name} 兵力不足（目前 ${formatTroopsWithUnit(available)}）。請先徵兵！`
       );
       return;
     }
-    if (garrisonAvailable < Math.min(marchTroops, getCommandCap(gen))) {
-      pushLog(`【出征】${selectedNode.name} 該兵種守軍僅 ${garrisonAvailable}，實際出兵 ${troops}。`);
+    if (garrisonAvailable < Math.min(marchTroops, totalCap)) {
+      pushLog(`【出征】${selectedNode.name} 該兵種守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，實際出兵 ${formatTroopsWithUnit(troops)}。`);
     }
+    const genNames = gens.map((g) => g.name).join('、');
 
     if (!consumeAp(1)) return;
 
@@ -1176,29 +1622,52 @@ export function App() {
     if (chencangReady) setChencangReady(false);
 
     // Stamina cost: 8 per node (+25 if 暗度陳倉, ×1.5 in winter, ×0.6 if 木牛流馬 in pool)
-    const hasMuniu = (playerEcon.troopPool['t3_muniuliuma'] || 0) >= 200;
+    const hasMuniu = (playerEcon.troopPool['t3_muniuliuma'] || 0) >= 2000;
     let stamCost = 8 + (bypassPass ? 25 : 0);
     if (weather === 'winter') stamCost = Math.round(stamCost * 1.5);
     if (hasMuniu) stamCost = Math.round(stamCost * 0.6);
 
+    const genIdSet = new Set(gens.map((g) => g.id));
     setGenerals((prev) =>
-      prev.map((g) => (g.id === gen.id ? { ...g, stamina: Math.max(0, g.stamina - stamCost) } : g))
+      prev.map((g) => (genIdSet.has(g.id) ? { ...g, stamina: Math.max(0, g.stamina - stamCost) } : g))
     );
 
     if (config.mode === 'battle_royale') {
       const uDef = UNIT_MAP[marchUnitId];
       let sec = uDef.category === 'cavalry' ? 15 : uDef.category === 'siege' ? 35 : 20;
       if (marchFormation === 'changshe') sec = Math.round(sec * 0.7);
-      if (bypassPass && gen.id === 'dengai') sec = Math.round(sec * 0.5);
+      if (bypassPass && gens.some((g) => g.id === 'dengai')) sec = Math.round(sec * 0.5);
       const now = Date.now();
+      const marchId = `m_${now}`;
+      // 第五輪：出征期間武將標記為行軍中（人在路上），不能同時被選去別處打仗；
+      // 抵達後（大亂鬥計時器第 6 段）才回到目的城，戰敗生還者歸隊時也回出發城。
+      // 第六輪：多武將出征時每位武將各帶一份兵（總兵平分），行軍中都不能再被選用。
+      const perGenTroops = Math.max(2000, Math.floor(troops / gens.length));
+      setGenerals((prev) =>
+        prev.map((g) =>
+          genIdSet.has(g.id)
+            ? {
+                ...g,
+                transfer: {
+                  fromCityId: selectedNode.id,
+                  toCityId: targetNode.id,
+                  path: [selectedNode.id, targetNode.id],
+                  arriveAtMs: now + sec * 1000,
+                  unitId: marchUnitId,
+                  troops: perGenTroops,
+                },
+              }
+            : g
+        )
+      );
       setMarches((prev) => [
         ...prev,
         {
-          id: `m_${now}`,
+          id: marchId,
           fromNodeId: selectedNode.id,
           toNodeId: targetNode.id,
           owner: playerFaction,
-          generalIds: [gen.id],
+          generalIds: gens.map((g) => g.id),
           unitId: marchUnitId,
           troops,
           formation: marchFormation,
@@ -1207,26 +1676,66 @@ export function App() {
           bypassPass: bypass,
         },
       ]);
-      pushLog(`【出征】${gen.name} 率 ${troops} ${uDef.name} 開赴 ${targetNode.name}（預計 ${sec} 秒抵達）。`);
+      // 第四輪：行軍廣播給同房玩家＋出征音效
+      broadcastWs({
+        type: 'march',
+        id: marchId,
+        fromNodeId: selectedNode.id,
+        toNodeId: targetNode.id,
+        owner: playerFaction,
+        generalIds: gens.map((g) => g.id),
+        unitId: marchUnitId,
+        troops,
+        formation: marchFormation,
+        startTimeMs: now,
+        arriveTimeMs: now + sec * 1000,
+      });
+      playSound('march');
+      pushLog(`【出征】${genNames} 率 ${formatTroopsWithUnit(troops)}${uDef.name} 開赴 ${targetNode.name}（預計 ${sec} 秒抵達）。`);
     } else {
       // Quick mode: immediate battle if enemy/neutral
       if (targetNode.owner === playerFaction) {
-        setNodes((prev) =>
-          prev.map((n) =>
-            n.id === targetNode.id
+        // 第五輪：調兵到友城不再瞬移——武將率兵沿路走，抵達回合才進駐目的城。
+        // 兵已從出發城扣掉，放在 transfer 裡帶著走；回合結束時抵達才加進目的城守軍。
+        const path = findCityPath(nodes, selectedNode.id, targetNode.id) || [selectedNode.id, targetNode.id];
+        const turns = transferTurns(path);
+        const perGenTroops = Math.max(2000, Math.floor(troops / gens.length));
+        setGenerals((prev) =>
+          prev.map((g) =>
+            genIdSet.has(g.id)
               ? {
-                  ...n,
-                  garrisonTroops: {
-                    ...n.garrisonTroops,
-                    [marchUnitId]: (n.garrisonTroops[marchUnitId] || 0) + troops,
+                  ...g,
+                  transfer: {
+                    fromCityId: selectedNode.id,
+                    toCityId: targetNode.id,
+                    path,
+                    arriveTurn: turn + turns,
+                    unitId: marchUnitId,
+                    troops: perGenTroops,
                   },
                 }
-              : n
+              : g
           )
         );
-        pushLog(`【調兵】${gen.name} 移駐 ${targetNode.name}，守軍 +${troops}。`);
+        const pathNames = path.map((id) => nodes.find((n) => n.id === id)?.name || id).join('→');
+        pushLog(
+          `【調兵】${genNames} 率 ${formatTroopsWithUnit(troops)} 移駐 ${targetNode.name}，${pathNames}，${turns} 回合後抵達。`
+        );
       } else {
-        triggerBattle(targetNode, playerFaction, [gen.id], marchUnitId, troops, marchFormation, true, false, selectedNode.id);
+        // 第六輪：快速遊戲圍攻面數 = 出發城＋目標城周邊同勢力友城數
+        const sides = quickEncirclementSides(nodes, targetNode.id, playerFaction, selectedNode.id);
+        triggerBattle(
+          targetNode,
+          playerFaction,
+          gens.map((g) => g.id),
+          marchUnitId,
+          troops,
+          marchFormation,
+          true,
+          false,
+          selectedNode.id,
+          sides
+        );
       }
     }
   };
@@ -1235,6 +1744,9 @@ export function App() {
   const handleEndQuickTurn = () => {
     const nextTurn = turn + 1;
     setTurn(nextTurn);
+
+    // 3b（第五輪，先於休養遞減）：調度抵達——回合數到了的武將進駐目的城
+    settleArrivedTransfers(generals, nextTurn, Date.now(), 'quick', nodes);
 
     // 1. Weather & Random Event every 3 turns
     let nextWeather = weather;
@@ -1293,11 +1805,11 @@ export function App() {
         }
       }
       // Upkeep
-      const hasMuniu = (econ.troopPool['t3_muniuliuma'] || 0) >= 200;
+      const hasMuniu = (econ.troopPool['t3_muniuliuma'] || 0) >= 2000;
       let upkeep = 0;
       for (const [uid, cnt] of Object.entries(econ.troopPool)) {
         const uDef = UNIT_MAP[uid];
-        if (uDef && cnt > 0) upkeep += Math.round((cnt / 1000) * uDef.upkeepFood * winterUpkeep);
+        if (uDef && cnt > 0) upkeep += Math.round((cnt / 10000) * uDef.upkeepFood * 10 * winterUpkeep);
       }
       if (hasMuniu) upkeep = Math.round(upkeep * 0.5);
 
@@ -1332,11 +1844,16 @@ export function App() {
       }))
     );
 
-    // 4. Simple AI opponent expansion step
-    const aiFactions = (['wei', 'shu', 'wu', 'qun'] as FactionId[]).filter((f) => f !== playerFaction);
+    // 4. AI opponent step — 第四輪重寫：AI 要可以移動。
+    // 舊寫法：每勢力每回合只有 40% 機率動、隨機挑出發城、只找中立城或第一個鄰居，
+    // 所以 13 回合只佔中立城、從不進攻玩家（實測證實）。
+    // 新寫法：每個 AI 勢力每回合都用 utils/ai.ts 評分決策（最近／最弱優先），
+    // 有值得打的目標就一定動，不再擲 40% 骰子；打玩家城時兵力按守軍 scaling，
+    // 用最強武將＋該城最多的兵種；沒目標就調兵增援自己最弱的城。
+    const aiFactions = Array.from(
+      new Set(nodes.map((n) => n.owner).filter((f): f is FactionId => f !== 'neutral' && f !== playerFaction))
+    );
     for (const af of aiFactions) {
-      const afNodes = nodes.filter((n) => n.owner === af);
-      if (afNodes.length === 0) continue;
       // Check truce/ally with player
       const rel = relations.find(
         (r) =>
@@ -1344,23 +1861,67 @@ export function App() {
             (r.factionB === af && r.factionA === playerFaction)) &&
           r.untilTurn >= nextTurn
       );
-      const from = afNodes[Math.floor(Math.random() * afNodes.length)];
-      const candidates = from.neighbors
-        .map((id) => nodes.find((n) => n.id === id))
-        .filter((n): n is MapNode => Boolean(n && n.owner !== af));
-      const target = candidates.find((c) => c.owner === 'neutral') || (!rel ? candidates[0] : undefined);
-      if (target && Math.random() < 0.4) {
-        if (target.owner === 'neutral') {
+      const decision = chooseAiMarch({
+        nodes,
+        generals,
+        aiFaction: af,
+        playerFaction,
+        allowAttackPlayer: !rel,
+      });
+      if (!decision) {
+        // 沒目標可打：增援自己最弱的城（守軍真的搬過去，不是只寫 log）
+        const reinforce = chooseAiReinforce({ nodes, aiFaction: af });
+        if (reinforce) {
+          const to = nodes.find((n) => n.id === reinforce.toId);
           setNodes((prev) =>
-            prev.map((n) => (n.id === target.id ? { ...n, owner: af, garrisonTroops: { t1_militia: 1200 } } : n))
+            prev.map((n) => {
+              if (n.id === reinforce.fromId) {
+                return {
+                  ...n,
+                  garrisonTroops: {
+                    ...n.garrisonTroops,
+                    [reinforce.unitId]: Math.max(0, (n.garrisonTroops[reinforce.unitId] || 0) - reinforce.troops),
+                  },
+                };
+              }
+              if (n.id === reinforce.toId) {
+                return {
+                  ...n,
+                  garrisonTroops: {
+                    ...n.garrisonTroops,
+                    [reinforce.unitId]: (n.garrisonTroops[reinforce.unitId] || 0) + reinforce.troops,
+                  },
+                };
+              }
+              return n;
+            })
           );
-          pushLog(`【AI 動向】${FACTION_META[af].name} 軍佔領了中立據點 ${target.name}。`);
-        } else if (target.owner === playerFaction) {
-          pushLog(`【敵軍來襲】${FACTION_META[af].name} 軍進攻我方 ${target.name}！`);
-          const aiGen = generals.find((g) => g.faction === af && !g.capturedBy);
-          triggerBattle(target, af, aiGen ? [aiGen.id] : [], 't1_militia', 1800, 'yulin', false, true);
-          break;
+          pushLog(`【AI 動向】${FACTION_META[af].name} 軍調兵 ${formatTroopsWithUnit(reinforce.troops)} 增援 ${to?.name ?? '己方城池'}。`);
         }
+        continue;
+      }
+      const target = nodes.find((n) => n.id === decision.toId);
+      const from = nodes.find((n) => n.id === decision.fromId);
+      if (!target || !from) continue;
+      if (target.owner === 'neutral') {
+        setNodes((prev) =>
+          prev.map((n) => (n.id === target.id ? { ...n, owner: af, garrisonTroops: { t1_militia: 12000 } } : n))
+        );
+        pushLog(`【AI 動向】${FACTION_META[af].name} 軍佔領了中立據點 ${target.name}。`);
+      } else {
+        // 進攻玩家或其他 AI 的城：真的開戰（自動攻方、玩家手動防守），
+        // 兵力按目標守軍 scaling，最強武將領軍，不再固定 1800 民兵
+        // 第六輪：AI 攻城也帶多位武將（前 2 名），圍攻面數按目標周邊同勢力友城算
+        const targetGarrison = garrisonTotal(target);
+        const troops = Math.max(18000, Math.min(40000, Math.round(targetGarrison * 1.2) + 5000));
+        const aiGens = pickBestAiGenerals(generals, af, 2);
+        const unitId = pickAiUnitId(from);
+        pushLog(
+          `【敵軍來襲】${FACTION_META[af].name} 軍進攻${target.owner === playerFaction ? '我方' : ''} ${target.name}！（${aiGens.map((g) => g.name).join('、')}，${formatTroopsWithUnit(troops)}，${decision.reason}）`
+        );
+        playSound('battle');
+        triggerBattle(target, af, aiGens.map((g) => g.id), unitId, troops, 'yulin', false, true, from.id, quickEncirclementSides(nodes, target.id, af, from.id));
+        if (target.owner === playerFaction) break; // 玩家被打就開戰了，本回合其他 AI 先等等
       }
     }
 
@@ -1385,8 +1946,8 @@ export function App() {
       playerCities.some((c) => c.tier === 'capital')
     ) {
       setWinnerBanner(`勝利！成功堅守主城滿 8 回合！`);
-    } else if (config.quickVictory === 'kill_30000' && playerEcon.kills >= 30000) {
-      setWinnerBanner(`勝利！累計殲滅敵軍突破 30,000 兵！`);
+    } else if (config.quickVictory === 'kill_30000' && playerEcon.kills >= 300000) {
+      setWinnerBanner(`勝利！累計殲滅敵軍突破 30萬兵！`);
     }
   };
 
@@ -1424,9 +1985,9 @@ export function App() {
             : n
         )
       );
-      pushLog(`【徵兵】招募 ${amount} 名 ${uDef.name} 進入總兵力池與 ${selectedNode.name} 守軍（花費 ${cost} 金）。`);
+      pushLog(`【徵兵】在${selectedNode.name}招募 ${formatTroopsWithUnit(amount)}${uDef.name}，進駐${selectedNode.name}守軍與總兵力池（花費 ${cost} 金）。`);
     } else {
-      pushLog(`【徵兵】招募 ${amount} 名 ${uDef.name} 進入總兵力池（花費 ${cost} 金）。`);
+      pushLog(`【徵兵】招募 ${formatTroopsWithUnit(amount)}${uDef.name} 進入總兵力池（花費 ${cost} 金）。`);
     }
   };
 
@@ -1449,7 +2010,7 @@ export function App() {
         },
       },
     }));
-    pushLog(`【兵種訓練】${amount} 名 ${fromDef.name} 升級為 ${toDef.name}！`);
+    pushLog(`【兵種訓練】${formatTroopsWithUnit(amount)}${fromDef.name} 升級為 ${toDef.name}！`);
   };
 
   const handleBuyGeneral = (slotIdx: number) => {
@@ -1521,6 +2082,9 @@ export function App() {
           <strong className="brand">三國戰棋</strong>
           <span className={`badge f-${playerFaction}`}>{FACTION_META[playerFaction].name}軍</span>
           <span className="badge">房間 {config.roomCode}{wsConnected ? ' 🟢連線' : ''}</span>
+          {wsConnected && onlinePlayers.length > 0 && (
+            <span className="badge">在線 {onlinePlayers.length} 人</span>
+          )}
           {config.mode === 'quick' ? (
             <>
               <span className="badge">第 {turn} 回合</span>
@@ -1548,9 +2112,9 @@ export function App() {
         <div className="hud-right">
           <span>💰 {playerEcon.gold} 金</span>
           <span>🌾 {playerEcon.food} 糧</span>
-          <span>⚔️ 總兵池 {totalPoolTroops}</span>
+          <span>⚔️ 總兵池 {formatTroops(totalPoolTroops)}</span>
           <span>🏯 城池 {ownedCityCount}</span>
-          <span>💀 殲敵 {playerEcon.kills}</span>
+          <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span>
           {config.mode === 'quick' && (
             <button className="btn-primary btn-sm" onClick={handleEndQuickTurn}>
               結束回合 ▶
@@ -1558,6 +2122,31 @@ export function App() {
           )}
           <button className="btn-gold-outline btn-sm" onClick={() => setShowQuestModal(true)}>
             📋 任務清單
+          </button>
+          {/* 第四輪：教學／存檔／讀檔／戰績／音效開關 */}
+          <button className="btn-secondary btn-sm" onClick={() => { playSound('click'); setShowTutorial(true); }}>
+            📖 教學
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => openSaveLoad('save')}>
+            💾 存檔
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => openSaveLoad('load')}>
+            📂 讀檔
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => { setCareerStats(loadStats()); setBattleReports(listBattleReports()); setShowStats(true); }}>
+            🏆 戰績
+          </button>
+          <button
+            className="btn-mini"
+            title={soundOn ? '點一下關音效' : '點一下開音效'}
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              setSoundEnabled(next);
+              if (next) playSound('click');
+            }}
+          >
+            {soundOn ? '🔊 音效開' : '🔇 音效關'}
           </button>
           <button className="btn-mini" onClick={() => setConfig(null)}>
             返回大廳
@@ -1570,7 +2159,7 @@ export function App() {
         <div className="alert-banner">
           <div>
             ⚠️ <strong>緊急軍情！</strong>
-            {FACTION_META[incomingAlert.attackerFaction].name} 軍（{incomingAlert.attackerTroops} 兵）
+            {FACTION_META[incomingAlert.attackerFaction].name} 軍（{formatTroopsWithUnit(incomingAlert.attackerTroops)}）
             正在進攻我方 <strong>{incomingAlert.nodeName}</strong>！剩餘{' '}
             <strong>{Math.max(0, Math.ceil((incomingAlert.expiresAtMs - nowMs) / 1000))} 秒</strong>
             後將交由自動防禦 AI 接管。
@@ -1611,6 +2200,7 @@ export function App() {
             nowMs={nowMs}
             playerFaction={playerFaction}
             bountyFaction={bountyFaction}
+            generals={generals}
             turn={turn}
             mode={config.mode}
           />
@@ -1700,16 +2290,51 @@ export function App() {
                       <div className="sub-box" style={{ marginTop: 10 }}>
                         <div className="section-label">出征／進攻相鄰據點</div>
                         <div className="form-compact">
-                          <label>
-                            領軍武將
-                            <select value={marchGenId} onChange={(e) => setMarchGenId(e.target.value)}>
-                              {ownedPlayerGenerals.map((g) => (
-                                <option key={g.id} value={g.id}>
-                                  {g.name} (Lv.{g.level} 體{g.stamina} 上限{getCommandCap(g)})
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                          <div>
+                            <div className="section-label">
+                              出征武將（可多選，最多 5 位；兵力在隊伍裡平分）
+                            </div>
+                            <div className="btn-wrap">
+                              {ownedPlayerGenerals.map((g) => {
+                                const checked = marchGenIds.includes(g.id);
+                                const blocked =
+                                  g.transfer != null || (g.cityId != null && g.cityId !== selectedNode.id);
+                                return (
+                                  <label
+                                    key={g.id}
+                                    className="check-item"
+                                    title={
+                                      blocked
+                                        ? g.transfer
+                                          ? `${g.name} 正在行軍調動中，不能同時出征`
+                                          : `${g.name} 現在在${nodes.find((n) => n.id === g.cityId)?.name || '別處'}，不在${selectedNode.name}`
+                                        : `${g.name}（Lv.${g.level} 體${g.stamina}，統兵上限 ${formatTroops(getCommandCap(g))}）`
+                                    }
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={blocked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setMarchGenIds((prev) =>
+                                            prev.length >= 5 ? prev : [...prev, g.id]
+                                          );
+                                        } else {
+                                          setMarchGenIds((prev) => prev.filter((id) => id !== g.id));
+                                        }
+                                      }}
+                                    />
+                                    {g.name}（Lv.{g.level} 體{g.stamina}）
+                                    {blocked ? '（不在此城）' : ''}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {marchGenIds.length >= 5 && (
+                              <div className="hint-text">已選滿 5 位武將。</div>
+                            )}
+                          </div>
                           <label>
                             出戰兵種（以出發城內守軍為準）
                             <select value={marchUnitId} onChange={(e) => setMarchUnitId(e.target.value)}>
@@ -1717,7 +2342,7 @@ export function App() {
                                 .filter(([, cnt]) => cnt > 0)
                                 .map(([uid, cnt]) => (
                                   <option key={uid} value={uid}>
-                                    {UNIT_MAP[uid]?.name}（城內 {cnt}／總池 {playerEcon.troopPool[uid] || 0}）
+                                    {UNIT_MAP[uid]?.name}（城內 {formatTroops(cnt)}／總池 {formatTroops(playerEcon.troopPool[uid] || 0)}）
                                   </option>
                                 ))}
                               {Object.values(selectedNode.garrisonTroops).every((c) => c <= 0) && (
@@ -1729,9 +2354,9 @@ export function App() {
                             出兵數量
                             <input
                               type="number"
-                              min={500}
-                              max={20000}
-                              step={500}
+                              min={5000}
+                              max={200000}
+                              step={5000}
                               value={marchTroops}
                               onChange={(e) => setMarchTroops(Number(e.target.value))}
                             />
@@ -1766,14 +2391,27 @@ export function App() {
                           {selectedNode.neighbors.map((nbId) => {
                             const nb = nodes.find((n) => n.id === nbId);
                             if (!nb) return null;
+                            // 第六輪：圍攻預覽——快速遊戲看目標周邊友城數，大亂鬥看同勢力在途行軍數
+                            const sides =
+                              config.mode === 'battle_royale'
+                                ? encirclementSidesFor(marches, nb.id, playerFaction, selectedNode.id)
+                                : quickEncirclementSides(nodes, nb.id, playerFaction, selectedNode.id);
                             return (
                               <button
                                 key={nb.id}
                                 className={nb.owner === playerFaction ? 'btn-secondary btn-sm' : 'btn-danger btn-sm'}
                                 onClick={() => handleLaunchMarch(nb)}
+                                title={
+                                  nb.owner === playerFaction
+                                    ? '調兵到友城'
+                                    : sides >= 2
+                                    ? `${sides} 面圍攻：攻方傷害 ×${Math.min(1.3, 1 + 0.1 * (sides - 1)).toFixed(1)}，守軍士氣 -${5 * (sides - 1)}${sides >= 3 ? '、無路可退' : ''}`
+                                    : '單面進攻'
+                                }
                               >
                                 {nb.owner === playerFaction ? '調兵→' : '進攻→'} {nb.name} (
                                 {FACTION_META[nb.owner].name})
+                                {nb.owner !== playerFaction && sides >= 2 ? `（圍攻 ${sides} 面）` : ''}
                               </button>
                             );
                           })}
@@ -1799,6 +2437,10 @@ export function App() {
                 prisoners={prisoners}
                 economy={playerEcon}
                 shopSaleActive={activeEvent?.id === 'shop_sale'}
+                nodes={nodes}
+                turn={turn}
+                nowMs={nowMs}
+                onTransferGeneral={handleTransferGeneral}
                 onUpgradeGeneralGold={(gid) => {
                   const g = generals.find((x) => x.id === gid);
                   if (!g || g.level >= 30) return;
@@ -1905,6 +2547,7 @@ export function App() {
                 mode={config.mode}
                 economy={playerEcon}
                 allGenerals={generals}
+                recruitCityName={selectedNode?.owner === playerFaction ? selectedNode.name : undefined}
                 shopSlots={shopSlots}
                 shopRefreshSec={shopRefreshSec}
                 gachaPity={gachaPity}
@@ -2013,10 +2656,10 @@ export function App() {
                         total: Object.values(n.garrisonTroops).reduce((a, b) => a + b, 0),
                       }))
                       .sort((a, b) => a.total - b.total);
-                    const genId = marchGenId || ownedPlayerGenerals[0]?.id;
+                    const genId = marchGenIds[0] || ownedPlayerGenerals[0]?.id;
                     const troops = Math.min(marchTroops, playerEcon.troopPool[marchUnitId] || 0);
-                    if (border.length === 0 || !genId || troops < 200) {
-                      pushLog('【假途滅虢】無可突襲的邊境城（或兵力不足 200），計謀未發動。');
+                    if (border.length === 0 || !genId || troops < 2000) {
+                      pushLog('【假途滅虢】無可突襲的邊境城（或兵力不足 2000），計謀未發動。');
                       return;
                     }
                     if (!consumeAp(1)) return;
@@ -2059,6 +2702,14 @@ export function App() {
                       [playerFaction]: { ...p[playerFaction], food: p[playerFaction].food + 300, gold: p[playerFaction].gold + 200 },
                     }));
                     pushLog(`【釜底抽薪】切斷 ${FACTION_META[target].name} 補給線，並掠奪 300 糧＋200 金！`);
+                  } else if (stratId === 'raid_supply') {
+                    // 第六輪：劫糧道（大地圖版）——劫斷敵方糧道，敵方糧 −400，我方糧 +300、金 +100
+                    setEconomies((p) => ({
+                      ...p,
+                      [target]: { ...p[target], food: Math.max(0, p[target].food - 400) },
+                      [playerFaction]: { ...p[playerFaction], food: p[playerFaction].food + 300, gold: p[playerFaction].gold + 100 },
+                    }));
+                    pushLog(`【劫糧道】劫斷 ${FACTION_META[target].name} 糧道！敵方糧 −400，我方掠得 300 糧＋100 金！`);
                   } else if (stratId === 'drive_tiger') {
                     pushLog(`【驅虎吞狼】成功挑撥敵對 AI 勢力互相開戰 3 回合！`);
                   } else if (stratId === 'feint_east') {
@@ -2141,7 +2792,7 @@ export function App() {
                   <div>
                     <strong>{g.name}</strong> <span className="badge">Lv.{g.level}</span>
                     <div className="unit-stats">
-                      攻城 {g.tasks.siegesWon}/{UPGRADE_TASK_THRESHOLDS.siege}｜單挑勝 {g.tasks.duelsWon}/{UPGRADE_TASK_THRESHOLDS.duelWin}｜計謀命中 {g.tasks.stratagemsHit}/{UPGRADE_TASK_THRESHOLDS.stratagemHit}｜殲敵 {g.tasks.troopsKilled}/{UPGRADE_TASK_THRESHOLDS.kills.toLocaleString()}
+                      攻城 {g.tasks.siegesWon}/{UPGRADE_TASK_THRESHOLDS.siege}｜單挑勝 {g.tasks.duelsWon}/{UPGRADE_TASK_THRESHOLDS.duelWin}｜計謀命中 {g.tasks.stratagemsHit}/{UPGRADE_TASK_THRESHOLDS.stratagemHit}｜殲敵 {formatTroops(g.tasks.troopsKilled)}/{formatTroops(UPGRADE_TASK_THRESHOLDS.kills)}
                     </div>
                   </div>
                   <span className="hint-text">達成免費升 1 級</span>
@@ -2163,6 +2814,34 @@ export function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* 第四輪：教學／存檔／戰績視窗 */}
+      {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
+      {saveLoadMode && (
+        <SaveLoadModal
+          mode={saveLoadMode}
+          saves={saves}
+          onSave={(slotId) => doSave(slotId)}
+          onLoad={(slotId) => doLoadSave(slotId)}
+          onDelete={(slotId) => {
+            deleteSave(slotId);
+            setSaves(listSaves());
+          }}
+          onClose={() => setSaveLoadMode(null)}
+        />
+      )}
+      {showStats && (
+        <StatsModal
+          stats={careerStats}
+          reports={battleReports}
+          onClear={() => {
+            clearStats();
+            setCareerStats(loadStats());
+            setBattleReports(listBattleReports());
+          }}
+          onClose={() => setShowStats(false)}
+        />
       )}
     </div>
   );

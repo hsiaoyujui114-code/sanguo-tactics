@@ -27,6 +27,7 @@ interface DiplomacyPanelProps {
       | 'besiege_wei'
       | 'borrow_path'
       | 'secret_chencang'
+      | 'raid_supply'
   ) => void;
 }
 
@@ -160,6 +161,13 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
             onClick={() => onStrategicStratagem(target, 'cut_supply')}
           >
             釜底抽薪（敵連 3 回體/士-15）
+          </button>
+          <button
+            className="btn-secondary btn-sm"
+            disabled={actionPoints < 1}
+            onClick={() => onStrategicStratagem(target, 'raid_supply')}
+          >
+            劫糧道（敵糧 −400、我方 +300 糧）
           </button>
           <button
             className="btn-secondary btn-sm"

@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { WEATHER_INFO } from '../data/equipment';
+import { getGeneralDeed } from '../data/deeds';
+import { FORMATION_COUNTERS, formationMatchup } from '../data/formations';
+import { GENERAL_SEEDS } from '../data/generals';
 import { FACTION_META } from '../data/maps';
 import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
+import { formatTroops, formatTroopsWithUnit } from '../utils/format';
+import { GeneralAvatar } from './GeneralAvatar';
 import {
   attackBattleUnit,
   attackGateOrWall,
@@ -12,6 +17,7 @@ import {
   moveBattleUnit,
   resolveDuelRound,
   resolveFullAutoBattle,
+  sallyOutUnit,
   startBattleDuel,
   switchUnitFormation,
 } from '../engine/battleEngine';
@@ -28,6 +34,82 @@ interface BattleBoardProps {
   battle: BattleState;
   onUpdateBattle: (next: BattleState) => void;
   onFinishBattle: (finalState: BattleState) => void;
+}
+
+// 武將種子對照（頭像要勢力＋主屬性；民兵隊沒有種子就用預設）
+const GENERAL_SEED_MAP: Record<string, (typeof GENERAL_SEEDS)[number]> = Object.fromEntries(
+  GENERAL_SEEDS.map((s) => [s.id, s])
+);
+
+// 第五輪：真樹——本地 SVG 樹木，一格 2–3 棵、大小錯落像森林。
+// 位置與大小由座標雜湊決定，同一格每次看都一樣（固定大小，不亂跳）。
+function ForestTrees({ x, y }: { x: number; y: number }) {
+  const seed = (x * 7 + y * 13) % 3;
+  const trees = [
+    { cx: 10, cy: 22, s: 1 },
+    { cx: 22, cy: 18, s: 0.8 },
+    { cx: 16, cy: 28, s: 0.65 },
+  ].slice(0, 2 + (seed % 2));
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" className="tile-trees" aria-label="樹林">
+      {trees.map((t, i) => (
+        <g key={i} transform={`translate(${t.cx - 6 * t.s}, ${t.cy - 14 * t.s}) scale(${t.s})`}>
+          <rect x="5" y="12" width="2.5" height="6" fill="#5b3a1e" />
+          <polygon points="6,0 0,12 12,12" fill="#2f7a33" />
+          <polygon points="6,4 2,12 10,12" fill="#3a9a3f" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function MountainPeaks() {
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" className="tile-trees" aria-label="山地">
+      <polygon points="4,28 12,10 20,28" fill="#8a7a5f" />
+      <polygon points="12,10 15,16 10,16" fill="#f5f5f5" />
+      <polygon points="16,28 24,14 30,28" fill="#6b5d45" />
+    </svg>
+  );
+}
+
+function WaterWaves() {
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" className="tile-trees" aria-label="水域">
+      <path d="M4 14 Q9 10 14 14 T24 14 T32 14" fill="none" stroke="#7dd3fc" strokeWidth="2.5" />
+      <path d="M4 22 Q9 18 14 22 T24 22 T32 22" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+    </svg>
+  );
+}
+
+// 第五輪：城牆格——按城門／城牆血量分三態，破了就是破了，不再永遠完好。
+// intact 完好：城垛＋拱門；damaged 受損：裂痕；breached 已破：缺口＋碎石。
+function WallTile({ state }: { state: 'intact' | 'damaged' | 'breached' }) {
+  if (state === 'breached') {
+    return (
+      <svg width="34" height="34" viewBox="0 0 34 34" className="tile-trees" aria-label="城牆已破">
+        <rect x="2" y="24" width="30" height="8" fill="#5b4a38" />
+        <polygon points="4,24 8,16 12,24" fill="#6b5d45" />
+        <polygon points="20,24 25,18 30,24" fill="#6b5d45" />
+        <text x="17" y="14" textAnchor="middle" fontSize="10" fill="#fca5a5" fontWeight="bold">破</text>
+      </svg>
+    );
+  }
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" className="tile-trees" aria-label={state === 'damaged' ? '城牆受損' : '城牆'}>
+      <rect x="2" y="12" width="30" height="20" fill="#7a6a55" />
+      <rect x="2" y="8" width="6" height="6" fill="#8a7a5f" />
+      <rect x="14" y="8" width="6" height="6" fill="#8a7a5f" />
+      <rect x="26" y="8" width="6" height="6" fill="#8a7a5f" />
+      <path d="M14 18 Q17 24 14 30" fill="none" stroke="#3f2d20" strokeWidth="2" />
+      {state === 'damaged' && (
+        <>
+          <path d="M8 14 L12 20 L9 26" fill="none" stroke="#3f2d20" strokeWidth="1.8" />
+          <path d="M24 14 L21 22" fill="none" stroke="#3f2d20" strokeWidth="1.8" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 export const BattleBoard: React.FC<BattleBoardProps> = ({
@@ -179,7 +261,43 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
         )
       : null;
 
+  // 第六輪：陣剋對照的參考敵軍——優先看鄰接敵軍，否則看離我最近的存活敵軍
+  const matchupEnemy = useMemo(() => {
+    if (!selectedUnit) return null;
+    const enemies = battle.units.filter((u) => u.side !== selectedUnit.side && u.troops > 0);
+    if (enemies.length === 0) return null;
+    return (
+      adjacentEnemy ??
+      [...enemies].sort(
+        (a, b) =>
+          manhattan(a.x, a.y, selectedUnit.x, selectedUnit.y) -
+          manhattan(b.x, b.y, selectedUnit.x, selectedUnit.y)
+      )[0]
+    );
+  }, [battle.units, selectedUnit, adjacentEnemy]);
+
   const bgUrl = battle.isSiege ? './bg/battle-siege-bg.jpg' : './bg/battle-field-bg.jpg';
+
+  // 第五輪：城牆狀態（完好／受損／已破）——城門城牆血量一半以下算受損，兩者都歸零算已破
+  const wallState: 'intact' | 'damaged' | 'breached' =
+    battle.isSiege && battle.gateHp <= 0 && battle.wallHp <= 0
+      ? 'breached'
+      : battle.isSiege &&
+          (battle.gateHp < battle.maxGateHp * 0.5 || battle.wallHp < battle.maxWallHp * 0.5)
+        ? 'damaged'
+        : 'intact';
+  const wallStateName = wallState === 'breached' ? '已破' : wallState === 'damaged' ? '受損' : '完好';
+
+  // 第五輪：出城迎擊——守方單位在城牆後、還沒行動、本回合由玩家操作時可衝出城門
+  const canSally =
+    battle.isSiege &&
+    selectedUnit !== null &&
+    selectedUnit.side === 'defender' &&
+    selectedUnit.side === battle.activeSide &&
+    !selectedUnit.moved &&
+    !selectedUnit.acted &&
+    !battle.isAutoDefender &&
+    selectedUnit.x >= wallCol;
 
   return (
     <div
@@ -208,6 +326,14 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 <span>
                   城門 HP：{battle.gateHp}/{battle.maxGateHp}｜城牆 HP：{battle.wallHp}/
                   {battle.maxWallHp}
+                </span>
+              )}
+              {(battle.encirclementSides ?? 1) >= 2 && (
+                <span className="badge highlight">
+                  ⚔ 圍攻 {battle.encirclementSides} 面：攻方傷害 ×
+                  {(battle.encirclementMult ?? 1).toFixed(1)}，守軍士氣 -
+                  {5 * ((battle.encirclementSides ?? 1) - 1)}
+                  {(battle.encirclementSides ?? 1) >= 3 ? '、無路可退' : ''}
                 </span>
               )}
             </div>
@@ -274,16 +400,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                     manhattan(selectedUnit.x, selectedUnit.y, x, y) <=
                       (STRATAGEM_MAP[castingStratagemId]?.range || 0);
 
-                  const terrainIcon =
-                    t === 'forest'
-                      ? '🌲'
-                      : t === 'mountain'
-                      ? '⛰'
-                      : t === 'water'
-                      ? '🌊'
-                      : t === 'wall'
-                      ? '🏯'
-                      : '';
+                  const elev = battle.elevation?.[y]?.[x] ?? 0; // 第五輪：該格高度 0 低／1 平／2 高
 
                   return (
                     <div
@@ -294,10 +411,17 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       onClick={() => handleTileClick(x, y)}
                       title={`(${x},${y}) ${TERRAIN_INFO[t].name}: ${TERRAIN_INFO[t].desc}`}
                     >
-                      {terrainIcon && !unit && <span className="tile-icon">{terrainIcon}</span>}
+                      {/* 第五輪：地形用本地 SVG 畫（真樹／山峰／水波／城牆），不用 emoji */}
+                      {!unit && t === 'forest' && <ForestTrees x={x} y={y} />}
+                      {!unit && t === 'mountain' && <MountainPeaks />}
+                      {!unit && t === 'water' && <WaterWaves />}
+                      {!unit && t === 'wall' && <WallTile state={wallState} />}
                       <span className="tile-terrain-tag">
                         {t === 'plain' ? '' : TERRAIN_INFO[t].name.slice(0, 1)}
                       </span>
+                      {/* 第五輪：高低標示——高地 ▲、低地 ▽，一眼看出誰站得高 */}
+                      {elev === 2 && <span className="tile-elev">▲高</span>}
+                      {elev === 0 && t !== 'water' && <span className="tile-elev">▽低</span>}
                       {unit && (
                         <div
                           className={`unit-token side-${unit.side} ${unit.acted ? 'acted' : ''}`}
@@ -306,8 +430,16 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                             backgroundColor: FACTION_META[unit.faction].bg,
                           }}
                         >
+                          {/* 第五輪：棋盤上的單位卡也要有武將頭像（攻守雙方都有） */}
+                          <GeneralAvatar
+                            generalId={unit.generalId}
+                            name={unit.generalName}
+                            faction={unit.faction}
+                            primaryStat={GENERAL_SEED_MAP[unit.generalId]?.primaryStat || 'wu'}
+                            size={26}
+                          />
                           <div className="token-name">{unit.generalName}</div>
-                          <div className="token-troops">{unit.troops}</div>
+                          <div className="token-troops">{formatTroops(unit.troops)}</div>
                           <div className="token-sub">
                             {UNIT_MAP[unit.unitId]?.name.slice(0, 3)}
                             {unit.status.confusedTurns > 0 ? ' 暈' : ''}
@@ -328,7 +460,45 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               <span>山地(防+25% 高打低+15%)</span>
               <span>水域(水軍+30% 非水軍攻-20%)</span>
               <span>城牆(防+40% 守弓+1程)</span>
+              <span>▲高地打低地+15%（高2級+25%）｜上坡多耗1移動</span>
+              {battle.isSiege && <span>城牆狀態：{wallStateName}</span>}
             </div>
+            {battle.isSiege && (
+              <div className="castle-facade" title={`城門 ${battle.gateHp}/${battle.maxGateHp}｜城牆 ${battle.wallHp}/${battle.maxWallHp}（${wallStateName}）`}>
+                <svg width="220" height="52" viewBox="0 0 220 52" role="img" aria-label={`城池立面（${wallStateName}）`}>
+                  <rect x="6" y="18" width="34" height="34" fill="#7a6a55" stroke="#3f2d20" strokeWidth="1.5" />
+                  <rect x="180" y="18" width="34" height="34" fill="#7a6a55" stroke="#3f2d20" strokeWidth="1.5" />
+                  <rect x="40" y="26" width="140" height="26" fill="#8a7a5f" stroke="#3f2d20" strokeWidth="1.5" />
+                  <rect x="40" y="20" width="12" height="7" fill="#8a7a5f" stroke="#3f2d20" />
+                  <rect x="66" y="20" width="12" height="7" fill="#8a7a5f" stroke="#3f2d20" />
+                  <rect x="142" y="20" width="12" height="7" fill="#8a7a5f" stroke="#3f2d20" />
+                  <rect x="168" y="20" width="12" height="7" fill="#8a7a5f" stroke="#3f2d20" />
+                  <rect x="100" y="6" width="20" height="14" fill="#b91c1c" />
+                  <text x="110" y="17" textAnchor="middle" fontSize="9" fill="#fff" fontWeight="bold">{battle.targetNodeName}</text>
+                  {battle.gateHp > 0 ? (
+                    <g>
+                      <path d="M100 52 L100 38 Q110 30 120 38 L120 52 Z" fill="#5b3a1e" stroke="#3f2d20" strokeWidth="1.5" />
+                      <line x1="110" y1="34" x2="110" y2="52" stroke="#3f2d20" strokeWidth="1.5" />
+                    </g>
+                  ) : (
+                    <g>
+                      <path d="M100 52 L104 38 L116 38 L120 52 Z" fill="#1f2937" />
+                      <polygon points="102,52 108,44 114,52" fill="#6b5d45" />
+                      <polygon points="112,52 118,46 122,52" fill="#5b4a38" />
+                    </g>
+                  )}
+                  {wallState === 'damaged' && (
+                    <g stroke="#3f2d20" strokeWidth="1.8" fill="none">
+                      <path d="M60 28 L66 38 L62 46" />
+                      <path d="M160 28 L155 38" />
+                    </g>
+                  )}
+                </svg>
+                <span>
+                  城門 {battle.gateHp}/{battle.maxGateHp}（{wallStateName}）｜城牆 {battle.wallHp}/{battle.maxWallHp}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Right Controls & Logs */}
@@ -336,11 +506,26 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             {selectedUnit ? (
               <div className="unit-inspector">
                 <div className="inspector-title">
-                  <strong>{selectedUnit.generalName}</strong>
-                  <span>{UNIT_MAP[selectedUnit.unitId]?.name}</span>
+                  {/* 第五輪：武將詳情有頭像＋事蹟 */}
+                  <GeneralAvatar
+                    generalId={selectedUnit.generalId}
+                    name={selectedUnit.generalName}
+                    faction={selectedUnit.faction}
+                    primaryStat={GENERAL_SEED_MAP[selectedUnit.generalId]?.primaryStat || 'wu'}
+                    size={52}
+                  />
+                  <div>
+                    <strong>{selectedUnit.generalName}</strong>
+                    <span>{UNIT_MAP[selectedUnit.unitId]?.name}</span>
+                    <div className="deed-text">🏅 {getGeneralDeed(selectedUnit.generalId)}</div>
+                    <div className="hint-text">
+                      所在格高度 {(battle.elevation?.[selectedUnit.y]?.[selectedUnit.x] ?? 1)} 級
+                      {((battle.elevation?.[selectedUnit.y]?.[selectedUnit.x] ?? 1) === 2 ? '（高地）' : '')}
+                    </div>
+                  </div>
                 </div>
                 <div className="stat-pills">
-                  <span>兵力 {selectedUnit.troops}/{selectedUnit.maxTroops}</span>
+                  <span>兵力 {formatTroops(selectedUnit.troops)}/{formatTroops(selectedUnit.maxTroops)}</span>
                   <span>體力 {selectedUnit.stamina}/{selectedUnit.maxStamina}</span>
                   <span>士氣 {selectedUnit.morale}</span>
                   <span>陣型 {FORMATIONS[selectedUnit.formation].name}</span>
@@ -368,6 +553,16 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                         onClick={() => onUpdateBattle(attackGateOrWall(battle, selectedUnit.id))}
                       >
                         猛攻城門／城牆
+                      </button>
+                    )}
+                    {/* 第五輪：出城迎擊——守軍衝出城門打城外敵軍，不用等在城裡被打 */}
+                    {canSally && (
+                      <button
+                        className="btn-warning"
+                        onClick={() => onUpdateBattle(sallyOutUnit(battle, selectedUnit.id))}
+                        title="從城牆後經城門衝到城外一格，本回合還能攻擊"
+                      >
+                        出城迎擊（衝出城門）
                       </button>
                     )}
                     {adjacentEnemy && (
@@ -433,29 +628,65 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   )}
                 </div>
 
-                {/* 8 Formations */}
+                {/* 8 Formations — 第六輪：變陣只是變陣，不攻擊、不佔行動；變完要自己按攻擊／攻城才下令 */}
                 <div className="action-section">
-                  <div className="section-label">切換八陣（耗體 5）</div>
+                  <div className="section-label">
+                    切換八陣（耗體 5，每回合限變 1 次；變陣不攻擊）
+                  </div>
+                  {selectedUnit.formationChanged && (
+                    <div className="hint-text">
+                      已變陣 1 次（本回合）。變陣不會自動開打，請點選敵軍攻擊，或按「猛攻城門／城牆」下令。
+                    </div>
+                  )}
+                  {matchupEnemy && (
+                    <div className="hint-text">
+                      對上 {matchupEnemy.generalName}（{FORMATIONS[matchupEnemy.formation].name}）：我方
+                      {FORMATIONS[selectedUnit.formation].name}為
+                      {formationMatchup(selectedUnit.formation, matchupEnemy.formation).label}（
+                      {formationMatchup(selectedUnit.formation, matchupEnemy.formation).note}，
+                      {formationMatchup(selectedUnit.formation, matchupEnemy.formation).winChanceDelta >= 0 ? '+' : ''}
+                      {formationMatchup(selectedUnit.formation, matchupEnemy.formation).winChanceDelta}% 勝率）
+                    </div>
+                  )}
                   <div className="btn-wrap">
                     {(Object.keys(FORMATIONS) as FormationId[]).map((fid) => {
                       const f = FORMATIONS[fid];
                       const locked =
                         f.zhiReq && getEffectiveStats(selectedUnit, battle.units).zhi < f.zhiReq;
+                      const mm = matchupEnemy
+                        ? formationMatchup(fid, matchupEnemy.formation)
+                        : null;
                       return (
                         <button
                           key={fid}
-                          disabled={Boolean(locked) || selectedUnit.acted || selectedUnit.side !== battle.activeSide || selectedUnit.formation === fid}
+                          disabled={Boolean(locked) || selectedUnit.formationChanged || selectedUnit.side !== battle.activeSide || selectedUnit.formation === fid}
                           className={`btn-mini ${selectedUnit.formation === fid ? 'active' : ''}`}
                           onClick={() =>
                             onUpdateBattle(switchUnitFormation(battle, selectedUnit.id, fid))
                           }
-                          title={f.desc}
+                          title={`${f.desc}｜對上${matchupEnemy ? matchupEnemy.generalName : '敵軍'}：${mm ? `${mm.label}（傷害 ×${mm.atkMult}）` : ''}`}
                         >
                           {f.name}
+                          {mm && mm.relation !== 'even' ? (mm.relation === 'advantage' ? ' ▲' : ' ▼') : ''}
                         </button>
                       );
                     })}
                   </div>
+                  <details>
+                    <summary className="hint-text">陣剋表（點開看誰剋誰）</summary>
+                    <div className="hint-text">
+                      {(Object.keys(FORMATION_COUNTERS) as FormationId[]).map((fid) => (
+                        <div key={fid}>
+                          {FORMATION_COUNTERS[fid].name}（{FORMATION_COUNTERS[fid].role}）：剋
+                          {FORMATION_COUNTERS[fid].counters.map((c) => FORMATION_COUNTERS[c].name).join('、')}
+                          ；被
+                          {FORMATION_COUNTERS[fid].counteredBy.map((c) => FORMATION_COUNTERS[c].name).join('、')}
+                          剋
+                        </div>
+                      ))}
+                      <div>剋對方：傷害 ×1.25、勝率 +12%；被對方剋：傷害 ×0.8、勝率 −12%。</div>
+                    </div>
+                  </details>
                 </div>
               </div>
             ) : (

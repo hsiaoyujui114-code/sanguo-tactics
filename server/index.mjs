@@ -62,6 +62,15 @@ wss.on('connection', (ws) => {
     }
   };
 
+  // 第四輪：多人真正同步——在線名單。房間裡每個人是誰、幾個人在線，
+  // 加入／離開／打招呼時都廣播一次 presence，客戶端 HUD 顯示在線人數。
+  const broadcastPresence = (code) => {
+    const room = rooms.get(code);
+    if (!room) return;
+    const players = [...room.members].map((m) => m.currentFaction || 'neutral');
+    broadcast(code, { type: 'presence', roomCode: code, players, count: players.length });
+  };
+
   const leaveRoom = () => {
     if (!currentRoom) return;
     const room = rooms.get(currentRoom);
@@ -69,6 +78,7 @@ wss.on('connection', (ws) => {
     const code = currentRoom;
     currentRoom = null;
     currentFaction = null;
+    ws.currentFaction = null;
     if (!room) return;
     room.members.delete(ws);
     if (room.members.size === 0) {
@@ -80,6 +90,7 @@ wss.on('connection', (ws) => {
         players: room.members.size,
         message: `玩家（${faction}）離開房間（剩餘 ${room.members.size} 人在線）`,
       });
+      broadcastPresence(code);
     }
   };
 
@@ -151,6 +162,7 @@ wss.on('connection', (ws) => {
       }
 
       currentRoom = code;
+      ws.currentFaction = currentFaction;
       room.members.add(ws);
 
       broadcast(code, {
@@ -159,7 +171,51 @@ wss.on('connection', (ws) => {
         players: room.members.size,
         message: `玩家（${currentFaction}）加入房間 ${code}（目前 ${room.members.size} 人在線）`,
       });
+      broadcastPresence(code);
     } else if (currentRoom) {
+      // 第四輪：只轉發白名單內的同步訊息，其他一律擋掉並回 error。
+      // march（行軍）與 battle_result（戰鬥結果）要先驗欄位：缺欄位、兵數離譜、
+      // 勢力不在白名單就不轉發，避免有人用假訊息改別人的戰局。
+      const ALLOWED_TYPES = new Set(['chat', 'system', 'march', 'battle_result', 'presence', 'ping']);
+      if (!ALLOWED_TYPES.has(msg.type)) {
+        sendError(`不支援的訊息類型：${msg.type}`);
+        return;
+      }
+      if (msg.type === 'ping') {
+        try {
+          ws.send(JSON.stringify({ type: 'pong', roomCode: currentRoom }));
+        } catch {
+          // 忽略
+        }
+        return;
+      }
+      if (msg.type === 'presence') {
+        broadcastPresence(currentRoom);
+        return;
+      }
+      if (msg.type === 'march') {
+        const ok =
+          typeof msg.fromNodeId === 'string' &&
+          typeof msg.toNodeId === 'string' &&
+          typeof msg.unitId === 'string' &&
+          Number.isFinite(msg.troops) &&
+          msg.troops >= 0 &&
+          msg.troops <= 20000 &&
+          (!msg.owner || VALID_FACTIONS.has(String(msg.owner)));
+        if (!ok) {
+          sendError('行軍訊息欄位不合法');
+          return;
+        }
+      }
+      if (msg.type === 'battle_result') {
+        const ok =
+          typeof msg.targetNodeId === 'string' &&
+          ['attacker', 'defender', 'draw'].includes(msg.winner);
+        if (!ok) {
+          sendError('戰鬥結果訊息欄位不合法');
+          return;
+        }
+      }
       // 轉發給同房間的其他人，不回送給發送者自己。
       broadcast(currentRoom, { ...msg, senderFaction: currentFaction }, ws);
     } else {

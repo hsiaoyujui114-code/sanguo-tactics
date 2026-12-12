@@ -1,6 +1,7 @@
 import React from 'react';
 import { FACTION_META } from '../data/maps';
-import { FactionId, GameMode, MapNode, MarchOrder } from '../types/game';
+import { formatTroops } from '../utils/format';
+import { FactionId, GameMode, General, MapNode, MarchOrder } from '../types/game';
 
 interface StrategicMapProps {
   nodes: MapNode[];
@@ -12,6 +13,7 @@ interface StrategicMapProps {
   mode: GameMode;
   playerFaction: FactionId;
   bountyFaction?: FactionId | null;
+  generals?: General[]; // 第五輪：城池指標要顯示駐守大將（看 cityId／防禦預案）
 }
 
 export const StrategicMap: React.FC<StrategicMapProps> = ({
@@ -24,6 +26,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
   mode,
   playerFaction,
   bountyFaction,
+  generals = [],
 }) => {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
@@ -227,7 +230,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
               />
               <circle cx={cx} cy={cy} r={11} fill={meta.color} stroke="#fef3c7" strokeWidth={2} />
               <text x={cx} y={cy - 15} textAnchor="middle" fill="#fef3c7" fontSize="11" fontWeight="bold">
-                {m.isFake ? '疑兵' : `${m.troops}`} ({remSec}s)
+                {m.isFake ? '疑兵' : `${formatTroops(m.troops)}`} ({remSec}s)
               </text>
             </g>
           );
@@ -301,6 +304,14 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                       strokeOpacity={0.6}
                     />
                   )}
+                  {/* 第五輪：大城／名城加城垛，看起來更像城池（固定大小，不隨狀態變） */}
+                  {isLarge && node.type === 'city' && (
+                    <g fill={meta.bg} stroke="#e2b96f" strokeWidth="1">
+                      <rect x={node.x - 14} y={node.y - r - 7} width="6" height="7" />
+                      <rect x={node.x - 3} y={node.y - r - 7} width="6" height="7" />
+                      <rect x={node.x + 8} y={node.y - r - 7} width="6" height="7" />
+                    </g>
+                  )}
                 </>
               )}
 
@@ -350,12 +361,52 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 fontWeight="600"
               >
                 {node.owner === playerFaction && node.defensePreset.generalIds.length > 0 ? '🛡' : ''}
-                {scoutVisible(node) ? `${totalGarrison}兵` : ''}
+                {scoutVisible(node) ? `${formatTroops(totalGarrison)}兵` : ''}
                 {node.hasEmperor ? ' 👑獻' : ''}
                 {node.isCapitalTarget ? ' ★皇' : ''}
                 {node.hasTreasureBox ? ' 🎁寶' : ''}
                 {isBounty ? ' 🎯懸賞' : ''}
               </text>
+
+              {/* 第五輪：城池指標——駐守大將＋兵力，一眼看到這座城有誰守、多少兵。
+                  敵城要偵察過才看得到將領名字，沒偵察只顯示兵力未知。 */}
+              {(() => {
+                const stationed = generals.filter(
+                  (g) =>
+                    !g.capturedBy &&
+                    (g.cityId === node.id || node.defensePreset.generalIds.includes(g.id))
+                );
+                const names = [...new Set(stationed.map((g) => g.name))].slice(0, 2);
+                const label = scoutVisible(node)
+                  ? `${names.length > 0 ? names.join('·') : '無大將'}｜${formatTroops(totalGarrison)}兵`
+                  : '？兵力未知';
+                const w = Math.max(64, label.length * 11 + 12);
+                return (
+                  <g>
+                    <rect
+                      x={node.x - w / 2}
+                      y={node.y + r + 21}
+                      width={w}
+                      height={15}
+                      rx={4}
+                      fill="#17120c"
+                      fillOpacity={0.85}
+                      stroke="#c9a25e"
+                      strokeOpacity={0.35}
+                      strokeWidth={0.8}
+                    />
+                    <text
+                      x={node.x}
+                      y={node.y + r + 32}
+                      textAnchor="middle"
+                      fill="#e7d9b8"
+                      fontSize="10"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         })}

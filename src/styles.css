@@ -1245,3 +1245,73 @@ select {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== 第五輪：頭像／事蹟／地形／城池立面／固定尺寸 ===== */
+/* 3e：物件大小固定——頭像、樹、城牆、單位 token 都用固定 px，不隨縮放、回合或狀態變大變小 */
+.gen-avatar {
+  flex: none;
+  border-radius: 8px;
+}
+.tile-trees {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  pointer-events: none;
+}
+.tile-elev {
+  position: absolute;
+  bottom: 1px;
+  right: 3px;
+  font-size: 9px;
+  color: #fde68a;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+.unit-token svg {
+  flex: none;
+}
+.unit-token .token-name,
+.unit-token .token-troops,
+.unit-token .token-sub {
+  flex: none;
+  line-height: 1.15;
+}
+.gen-head {
+  flex-direction: row;
+  align-items: center;
+}
+.gen-location {
+  font-size: 11px;
+  color: #fbbf24;
+  margin-top: 2px;
+}
+.deed-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #f3ead8;
+}
+.draft-deed {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #e7d9b8;
+}
+.castle-facade {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px auto 0;
+  padding: 4px 10px;
+  background: rgba(20, 15, 10, 0.78);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  font-size: 11px;
+  color: #f3ead8;
+  width: fit-content;
+}
+.castle-facade svg {
+  flex: none;
+}
+.inspector-title {
+  align-items: flex-start;
+  gap: 8px;
+}

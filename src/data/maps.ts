@@ -2,15 +2,15 @@ import { CityTier, DefensePreset, FactionId, MapNode, NodeType, QuickMapPreset }
 
 function tierStats(tier: CityTier) {
   if (tier === 'famous') {
-    return { taxGold: 650, taxFood: 650, gateHp: 5000, wallHp: 10000 };
+    return { taxGold: 650, taxFood: 650, gateHp: 50000, wallHp: 100000 };
   }
   if (tier === 'capital') {
-    return { taxGold: 500, taxFood: 500, gateHp: 4000, wallHp: 8000 };
+    return { taxGold: 500, taxFood: 500, gateHp: 40000, wallHp: 80000 };
   }
   if (tier === 'medium') {
-    return { taxGold: 300, taxFood: 300, gateHp: 2000, wallHp: 4000 };
+    return { taxGold: 300, taxFood: 300, gateHp: 20000, wallHp: 40000 };
   }
-  return { taxGold: 150, taxFood: 150, gateHp: 1000, wallHp: 2000 };
+  return { taxGold: 150, taxFood: 150, gateHp: 10000, wallHp: 20000 };
 }
 
 // 按 tier 區分的混合守軍（只用現有兵種 id）：small 民兵＋短弓；medium 加長槍兵；
@@ -18,21 +18,21 @@ function tierStats(tier: CityTier) {
 // 中立與非中立城皆按 tier 給，不再全都一樣。defensePreset 維持空的。
 function garrisonForTier(tier: CityTier): Record<string, number> {
   if (tier === 'famous') {
-    return { t1_militia: 2200, t1_short_bow: 1200, t2_heavy_spear: 1000, t2_crossbow: 800 };
+    return { t1_militia: 22000, t1_short_bow: 12000, t2_heavy_spear: 10000, t2_crossbow: 8000 };
   }
   if (tier === 'capital') {
-    return { t1_militia: 1800, t1_short_bow: 900, t2_heavy_spear: 800, t2_crossbow: 500 };
+    return { t1_militia: 18000, t1_short_bow: 9000, t2_heavy_spear: 8000, t2_crossbow: 5000 };
   }
   if (tier === 'medium') {
-    return { t1_militia: 1200, t1_short_bow: 600, t2_heavy_spear: 500 };
+    return { t1_militia: 12000, t1_short_bow: 6000, t2_heavy_spear: 5000 };
   }
-  return { t1_militia: 800, t1_short_bow: 400 };
+  return { t1_militia: 8000, t1_short_bow: 4000 };
 }
 
 function defaultDefensePreset(): DefensePreset {
   return {
     generalIds: [],
-    maxTroops: 5000,
+    maxTroops: 50000,
     gridPositions: [],
     aiPolicy: 'hold',
     stratagemTriggers: [],
@@ -212,7 +212,7 @@ export function createMapNodes(preset: QuickMapPreset, isBattleRoyale = false, p
     // Ensure player's starting city has a default defense preset ready to edit
     const pStart = nodes.find((n) => n.owner === playerFaction);
     if (pStart) {
-      pStart.garrisonTroops = { t1_militia: 2000, t1_short_bow: 1000 };
+      pStart.garrisonTroops = { t1_militia: 20000, t1_short_bow: 10000 };
     }
   }
   return nodes;
