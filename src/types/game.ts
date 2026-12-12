@@ -423,6 +423,7 @@ export interface RoomConfig {
   difficulty?: Difficulty; // 第七輪 AI 難度
   scenarioId?: ScenarioId | null; // 第七輪歷史戰役
   scenarioObjective?: string;
+  scenarioTargetCityIds?: string[]; // 第八輪：依玩家勢力調整後的劇本目標城
   useCustomMap?: boolean; // 第七輪自創地圖
   useCustomGeneral?: boolean; // 第七輪自創武將加入開局
 }

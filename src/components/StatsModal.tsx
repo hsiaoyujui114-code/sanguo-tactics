@@ -44,6 +44,7 @@ export const StatsModal: React.FC<Props> = ({ stats, reports, onClear, onClose }
         <div className="sub-box">
           <div className="stat-pills">
             <span>對局 {stats.gamesPlayed} 場</span>
+            <span>戰鬥 {stats.battlesPlayed ?? 0} 場（勝 {stats.battleWins ?? 0}／敗 {stats.battleLosses ?? 0}）</span>
             <span>勝 {stats.wins}／敗 {stats.losses}</span>
             <span>勝率 {winRate}%</span>
             <span>累計殲敵 {formatTroops(stats.totalKills)}</span>

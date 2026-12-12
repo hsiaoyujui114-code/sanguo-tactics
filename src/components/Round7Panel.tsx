@@ -1,6 +1,7 @@
 // 第七輪：城池建設／成就牆／名聲忠誠／糧道／外交／雲端存檔／背景音樂面板。
 // 純展示＋回呼，狀態由父層（App）持有；沿用既有 sub-box／unit-row／btn-* 風格。
-import React from 'react';
+import React, { useState } from 'react';
+import type { FactionId } from '../types/game';
 
 export interface Round7PanelProps {
   buildings: {
@@ -27,8 +28,13 @@ export interface Round7PanelProps {
   loyaltySummary: { name: string; loyalty: number }[];
   supplyText: string;
   diplomacyText: string;
-  onTribute: () => void;
-  onMarriage: () => void;
+  // 第八輪：外交先選勢力、顯示成本、確認後才執行
+  diplomacyFactions: { id: FactionId; name: string }[];
+  tributeCostGold: number;
+  marriageCostGold: number;
+  allyName: string | null;
+  onTribute: (target: FactionId) => void;
+  onMarriage: (target: FactionId) => void;
   onBetray: () => void;
   onRequestAllyHelp: () => void;
   cloudStatus: string;
@@ -47,6 +53,10 @@ export function Round7Panel(props: Round7PanelProps) {
     loyaltySummary,
     supplyText,
     diplomacyText,
+    diplomacyFactions,
+    tributeCostGold,
+    marriageCostGold,
+    allyName,
     onTribute,
     onMarriage,
     onBetray,
@@ -58,6 +68,11 @@ export function Round7Panel(props: Round7PanelProps) {
     onToggleBgm,
   } = props;
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
+  const [dipTarget, setDipTarget] = useState<FactionId | ''>('');
+  const [pendingDip, setPendingDip] = useState<'tribute' | 'marriage' | 'betray' | null>(null);
+  const effectiveDipTarget: FactionId | '' =
+    dipTarget && diplomacyFactions.some((f) => f.id === dipTarget) ? dipTarget : diplomacyFactions[0]?.id ?? '';
+  const dipTargetName = diplomacyFactions.find((f) => f.id === effectiveDipTarget)?.name ?? '';
 
   return (
     <div className="panel-stack round7-panel">
@@ -170,25 +185,56 @@ export function Round7Panel(props: Round7PanelProps) {
         <div className="round7-text" style={{ marginBottom: 8 }}>
           {diplomacyText || '目前沒有外交訊息。'}
         </div>
-        <div className="btn-wrap">
-          <button className="btn-secondary btn-sm touch-target" onClick={onTribute}>
-            💰 進貢
+        <label className="hint-text">
+          外交對象：
+          <select
+            value={effectiveDipTarget}
+            onChange={(e) => { setDipTarget(e.target.value as FactionId); setPendingDip(null); }}
+            aria-label="外交對象勢力"
+          >
+            {diplomacyFactions.length === 0 && <option value="">（無其他勢力）</option>}
+            {diplomacyFactions.map((f) => (
+              <option key={f.id} value={f.id}>{f.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="btn-wrap" style={{ marginTop: 6 }}>
+          <button className="btn-secondary btn-sm touch-target" disabled={!effectiveDipTarget} onClick={() => setPendingDip('tribute')}>
+            💰 進貢（{tributeCostGold} 金）
           </button>
-          <button className="btn-secondary btn-sm touch-target" onClick={onMarriage}>
-            💍 聯姻
+          <button className="btn-secondary btn-sm touch-target" disabled={!effectiveDipTarget} onClick={() => setPendingDip('marriage')}>
+            💍 聯姻（聘禮 {marriageCostGold} 金）
           </button>
           <button className="btn-secondary btn-sm touch-target" onClick={onRequestAllyHelp}>
             📯 請求盟友出兵
           </button>
-          <button
-            className="btn-danger btn-sm touch-target"
-            onClick={() => {
-              if (window.confirm('確定要背叛盟友嗎？名聲會大跌、盟約破裂，對方很可能立刻出兵報復。')) onBetray();
-            }}
-          >
-            🗡 背叛盟友
+          <button className="btn-danger btn-sm touch-target" disabled={!allyName} title={allyName ? undefined : '目前沒有生效中的盟約'} onClick={() => setPendingDip('betray')}>
+            🗡 背叛盟友{allyName ? `（${allyName}）` : ''}
           </button>
         </div>
+        {pendingDip && (
+          <div className="round7-text" style={{ marginTop: 8 }} role="alert">
+            {pendingDip === 'tribute' && `確定向 ${dipTargetName} 進貢 ${tributeCostGold} 金、消耗 1 政令，換停戰 3 回合、名聲 +5？`}
+            {pendingDip === 'marriage' && `確定與 ${dipTargetName} 聯姻，付聘禮 ${marriageCostGold} 金、消耗 1 政令，結盟 10 回合、名聲 +10、忠誠 +5？`}
+            {pendingDip === 'betray' && `確定背叛 ${allyName}？盟約立刻破裂，名聲 -30、全軍忠誠 -5、消耗 1 政令，對方很可能出兵報復。`}
+            <div className="btn-wrap" style={{ marginTop: 6 }}>
+              <button
+                className="btn-danger btn-sm touch-target"
+                onClick={() => {
+                  if (pendingDip === 'tribute' && effectiveDipTarget) onTribute(effectiveDipTarget);
+                  if (pendingDip === 'marriage' && effectiveDipTarget) onMarriage(effectiveDipTarget);
+                  if (pendingDip === 'betray') onBetray();
+                  setPendingDip(null);
+                }}
+              >
+                確定執行
+              </button>
+              <button className="btn-secondary btn-sm touch-target" onClick={() => setPendingDip(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
         <div className="hint-text" style={{ marginTop: 6 }}>
           進貢可改善關係；聯姻可結成穩固盟約；請求盟友出兵需要先有盟約。背叛後果嚴重：名聲大跌、盟約破裂，
           被背叛的一方很可能立刻出兵報復，其他勢力也會更不信任你。

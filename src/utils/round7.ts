@@ -31,6 +31,7 @@ export function applyScenario(
   generals: General[];
   economies: Record<string, FactionEconomy>;
   objective: string;
+  targetCityIds: string[];
 } {
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
   const nodeIds = new Set(nodes.map((n) => n.id));
@@ -38,7 +39,6 @@ export function applyScenario(
   const nextNodes = nodes.map((node) => {
     const owner = scenario.ownerOverrides[node.id];
     const scale = scenario.garrisonScale[node.id];
-    if (!owner && scale === undefined) return { ...node, garrisonTroops: { ...node.garrisonTroops } };
     const garrisonTroops: Record<string, number> = {};
     for (const [unitId, count] of Object.entries(node.garrisonTroops)) {
       garrisonTroops[unitId] = scale === undefined ? count : Math.round(count * scale);
@@ -47,12 +47,21 @@ export function applyScenario(
       ...node,
       owner: (owner as FactionId | undefined) ?? node.owner,
       garrisonTroops,
+      // 第八輪：劇本換了歸屬／武將位置後，舊防禦預案名單作廢（App 開局會按駐守重建），
+      // 避免預案把已移走的武將顯示在原城（一將兩地）。
+      defensePreset: { ...node.defensePreset, generalIds: [], gridPositions: [] },
     };
   });
 
   const nextGenerals = generals.map((general) => {
-    const cityId = scenario.generalCity[general.id];
-    if (!cityId || !nodeIds.has(cityId)) return { ...general };
+    const wanted = scenario.generalCity[general.id];
+    if (!wanted) return { ...general };
+    // 第八輪：劇本落點不在目前地圖上時（例：赤壁選了標準圖、沒有夷陵），
+    // 退回該武將勢力的第一座城，不讓武將 cityId 變 null 消失／一將兩地。
+    const cityId = nodeIds.has(wanted)
+      ? wanted
+      : nextNodes.find((n) => n.owner === general.faction)?.id;
+    if (!cityId) return { ...general };
     // 劇本裡出場的武將一律視為已在場（玩家方或 AI 方皆 owned，與 createInitialGenerals 一致）
     return { ...general, cityId, owned: true, transfer: null };
   });
@@ -69,7 +78,24 @@ export function applyScenario(
         : { ...econ };
   }
 
-  return { nodes: nextNodes, generals: nextGenerals, economies: nextEconomies, objective: scenario.objective };
+  // 第八輪劇本目標一致性：目標城已是玩家或劇本盟友的，就不算要攻的目標。
+  // 例：赤壁玩家選蜀，赤壁屬盟友吳，目標改為守住盟友赤壁＋攻襄陽、江陵，
+  // 不再要求玩家打盟友的赤壁才算勝利。
+  const allyFactions =
+    scenario.id === 'chibi' && (playerFaction === 'shu' || playerFaction === 'wu')
+      ? ['shu', 'wu']
+      : [playerFaction];
+  const targetCityIds = scenario.targetCityIds.filter((id) => {
+    const owner = nextNodes.find((n) => n.id === id)?.owner;
+    return owner !== undefined && !allyFactions.includes(owner);
+  });
+  let objective = scenario.objective;
+  if (scenario.id === 'chibi' && playerFaction === 'shu') {
+    objective = '與盟友吳守住赤壁渡口，並攻下襄陽、江陵，破退魏軍。';
+  } else if (scenario.id === 'chibi' && playerFaction === 'wei') {
+    objective = '攻下赤壁渡口、襄陽與江陵，擊破孫劉聯軍。';
+  }
+  return { nodes: nextNodes, generals: nextGenerals, economies: nextEconomies, objective, targetCityIds };
 }
 
 // ---------------------------------------------------------------- 建築
@@ -256,8 +282,9 @@ export function reputationAfterBetrayal(rep: number): number {
   return Math.max(0, rep - 30);
 }
 
-export function marriageAllianceEffect(): { reputation: number; loyalty: number; truceTurns: number } {
-  return { reputation: 10, loyalty: 5, truceTurns: 10 };
+export function marriageAllianceEffect(): { reputation: number; loyalty: number; truceTurns: number; goldCost: number } {
+  // 第八輪：聯姻要花聘禮 300 金（舊版免費，介面也沒顯示成本）
+  return { reputation: 10, loyalty: 5, truceTurns: 10, goldCost: 300 };
 }
 
 export function allyHelpDecision(args: {

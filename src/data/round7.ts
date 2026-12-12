@@ -89,7 +89,7 @@ export const SCENARIOS: ScenarioDef[] = [
       ganning: 'chibi',
       sunquan: 'chaisang',
       lusu: 'chaisang',
-      zhugeliang: 'chaisang',
+      zhugeliang: 'yiling', // 第八輪：諸葛亮與劉備同駐夷陵，不再孤身在吳城柴桑
       liubei: 'yiling',
       zhaoyun: 'yiling',
       caocao: 'xiangyang',
