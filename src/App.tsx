@@ -13,11 +13,11 @@ import { Round7Panel } from './components/Round7Panel';
 import { ReplayViewer } from './components/ReplayViewer';
 import { chooseAiMarch, chooseAiReinforce, encirclementSidesFor, garrisonTotal, pickAiUnitId, pickBestAiGenerals, quickEncirclementSides } from './utils/ai';
 import { formatTroops, formatTroopsWithUnit } from './utils/format';
-import { findCityPath, generalMarchBlockReason, settleTransfers, transferSeconds, transferTurns } from './utils/transfer';
+import { findCityPath, generalMarchBlockReason, nearestOwnedCityId, settleTransfers, transferSeconds, transferTurns } from './utils/transfer';
 import { buildSaveData, deleteSave, listSaves, loadSave, saveGame, type SaveSlotInfo } from './utils/saveGame';
-import { isBgmEnabled, isSoundEnabled, playSound, setBgmEnabled, setSoundEnabled } from './utils/sound';
+import { isBgmEnabled, isBgmPlaying, isSoundEnabled, playSound, setBgmEnabled, setSoundEnabled, unlockAudioAndBgm } from './utils/sound';
 import { BUILDINGS, SCENARIOS } from './data/round7';
-import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
+import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, mergeAchievementProgress, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
 import { listBattleReports, loadStats, recordBattleReport, recordBattleResult, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
@@ -130,6 +130,7 @@ export function App() {
   const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
   // 第七輪
   const [bgmOn, setBgmOn] = useState<boolean>(() => isBgmEnabled());
+  const [bgmAudible, setBgmAudible] = useState<boolean>(false); // 第九輪：音樂是否真的在響
   const [replaySteps, setReplaySteps] = useState<ReplayStep[] | null>(null);
   const [duelStreak, setDuelStreak] = useState(0);
   const [encirclementWins, setEncirclementWins] = useState(0);
@@ -600,7 +601,9 @@ export function App() {
   // 開局進遊戲時多一個 useEffect，React 判定 hooks 順序改變（error #310）
   // 整棵樹卸載＝白屏，快速與大亂鬥都進不去。所有 hooks 都要無條件執行。
   const reputation = playerEcon?.reputation ?? 70;
-  const achievements = evaluateAchievements({
+  const [savedAchievements] = useState(() => loadAchievements());
+  // 第九輪：成就跨局累計——本局進度與已存進度取最大值，新開一局不再歸零
+  const achievements = mergeAchievementProgress(evaluateAchievements({
     generalsOwned: ownedPlayerGenerals.length,
     citiesOwned: nodes.filter((n) => n.owner === playerFaction).length,
     totalCities: nodes.filter((n) => n.type === 'city').length,
@@ -610,8 +613,21 @@ export function App() {
     kills: playerEcon?.kills ?? 0,
     encirclementWins,
     surrenders: surrenderCount,
-  });
+  }), savedAchievements);
   const achievementsKey = achievements.map((a) => a.progress).join(',');
+  // 第九輪音樂：開關記住開啟時，第一次點擊／按鍵就啟動音樂（瀏覽器擋自動播放），
+  // 不再顯示開啟卻無聲、要關再開才有聲。hooks 必須在提前 return 之前。
+  useEffect(() => {
+    const unlock = () => {
+      void unlockAudioAndBgm().then((playing) => setBgmAudible(playing || isBgmPlaying()));
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
   useEffect(() => {
     // 大廳還沒開局時進度是 0，不要把已存的成就進度洗掉
     if (!config) return;
@@ -973,10 +989,37 @@ export function App() {
         };
         // 第五輪：參戰武將的位置結算——打完仗人就在戰場城：攻下城的攻方武將駐守新城，
         // 戰敗的攻方回出發城，守方留在本城；行軍標記清除（人已經到了，不再是「在路上」）。
+        // 第九輪戰敗撤回：守城敗（城被攻下）的倖存守將撤到最近己城，不再滯留敵城；
+        // 攻方敗且出發城已失時同樣撤到最近己城；平手攻方回出發城／最近己城。
         updated.transfer = null;
-        if (bu.side === 'attacker') {
+        const retreatTo = () =>
+          nearestOwnedCityId(nextNodes, finalBattle.targetNodeId, g.faction);
+        if (summary.capturedGeneralIds.includes(g.id)) {
+          updated.cityId = finalBattle.targetNodeId; // 被俘關押在戰場城，面板會明確顯示
+        } else if (bu.side === 'attacker') {
           if (atkWon) updated.cityId = finalBattle.targetNodeId;
-          else if (finalBattle.originNodeId) updated.cityId = finalBattle.originNodeId;
+          else if (
+            finalBattle.originNodeId &&
+            nextNodes.find((n) => n.id === finalBattle.originNodeId)?.owner === g.faction
+          ) {
+            updated.cityId = finalBattle.originNodeId;
+          } else {
+            updated.cityId = retreatTo();
+            if (updated.cityId && !isDraw) {
+              battleLogs.push(
+                `【撤退】${g.name} 戰敗撤回${nextNodes.find((n) => n.id === updated.cityId)?.name ?? '己城'}，可重新出征。`
+              );
+            }
+          }
+        } else if (atkWon) {
+          updated.cityId = retreatTo();
+          if (updated.cityId) {
+            battleLogs.push(
+              `【撤退】${g.name} 守城戰敗，撤回${nextNodes.find((n) => n.id === updated.cityId)?.name ?? '己城'}，可重新出征。`
+            );
+          } else {
+            battleLogs.push(`【撤退】${g.name} 守城戰敗且無城可退，暫時待命。`);
+          }
         } else {
           updated.cityId = finalBattle.targetNodeId;
         }
@@ -997,7 +1040,11 @@ export function App() {
       }
       if (summary.capturedGeneralIds.includes(g.id)) {
         updated.capturedBy = atkWon ? finalBattle.attackerFaction : finalBattle.defenderFaction;
-        battleLogs.push(`【俘虜】${g.name} 戰敗被俘！`);
+        updated.transfer = null;
+        updated.cityId = finalBattle.targetNodeId;
+        battleLogs.push(
+          `【俘虜】${g.name} 戰敗被${FACTION_META[updated.capturedBy].name}俘虜，關押於${finalBattle.targetNodeName}（武將面板可查看；被俘期間不能出征）。`
+        );
         changed = true;
       }
       if (changed) generalUpdates.set(g.id, updated);
@@ -1073,7 +1120,9 @@ export function App() {
     if (!nextNodes.some((n) => n.owner === playerFaction)) {
       setWinnerBanner('敗北：我方已失去所有城池。');
     }
-    setBattle(null);
+    // 第九輪：只關掉這一場戰鬥。大亂鬥背景 AI 戰鬥結算時若玩家戰鬥還開著，
+    // 舊版無條件 setBattle(null) 會把玩家按了自動結算的戰鬥整場抹掉（無戰果無戰報）。
+    setBattle((prev) => (prev && prev.id === finalBattle.id ? null : prev));
   };
 
   // ===== BATTLE ROYALE REAL-TIME LOOP =====
@@ -1118,7 +1167,7 @@ export function App() {
       // 0. 第五輪：調度抵達（大亂鬥即時）——時間到了的武將進駐目的城
       // （放在體力恢復等功能更新之前，整包寫入才不會蓋掉它們）
       {
-        const { generals: nextGens, arrived } = settleTransfers(L.generals, 0, now, 'battle_royale');
+        const { generals: nextGens, arrived } = settleTransfers(L.generals, 0, now, 'battle_royale', L.nodes);
         if (arrived.length > 0) {
           setGenerals(nextGens);
           L.generals = nextGens;
@@ -1265,7 +1314,11 @@ export function App() {
 
       // 5. Check incoming attack alert 10s timeout -> auto defense AI
       let alertActive = L.incomingAlert;
-      if (alertActive && now >= alertActive.expiresAtMs) {
+      if (alertActive && now >= alertActive.expiresAtMs && L.battle) {
+        // 第九輪：玩家戰鬥進行中，來襲警報先延後，不開新戰鬥蓋掉正在打的這場
+        setIncomingAlert({ ...alertActive, expiresAtMs: now + 5000 });
+        alertActive = { ...alertActive, expiresAtMs: now + 5000 };
+      } else if (alertActive && now >= alertActive.expiresAtMs) {
         // alertActive 是 let，閉包內 narrowing 會失效，先收進 const 再用
         const active = alertActive;
         const targetNode = L.nodes.find((n) => n.id === active.nodeId);
@@ -1292,6 +1345,15 @@ export function App() {
       let alertSetThisTick = false;
       for (const m of L.marches) {
         if (now >= m.arriveTimeMs) {
+          // 第九輪：玩家戰鬥開著時，其他行軍抵達先排隊等這場打完，
+          // 不另開戰鬥蓋掉／抹掉正在結算的戰鬥（援軍加入同一場除外，見下方玩家分支）。
+          const openB = L.battle;
+          const isReinforcement =
+            openB && !openB.finished && openB.targetNodeId === m.toNodeId && openB.attackerFaction === m.owner && m.owner === L.playerFaction;
+          if (openB && !isReinforcement && !m.isFake) {
+            remaining.push({ ...m, arriveTimeMs: now + 3000 });
+            continue;
+          }
           if (m.isFake) {
             L.pushLog(`【聲東擊西】前往 ${m.toNodeId} 的疑兵抵達後消散。`);
             continue;
@@ -1648,7 +1710,7 @@ export function App() {
     mode: 'quick' | 'battle_royale',
     nodeList: MapNode[]
   ) => {
-    const { generals: nextGens, arrived } = settleTransfers(gens, atTurn, atMs, mode);
+    const { generals: nextGens, arrived } = settleTransfers(gens, atTurn, atMs, mode, nodeList);
     if (arrived.length === 0) return;
     setGenerals(nextGens);
     latestRef.current.generals = nextGens;
@@ -2355,14 +2417,14 @@ export function App() {
     pushLog(`【聯姻】與 ${FACTION_META[target].name} 聯姻結盟 ${eff.truceTurns} 回合（聘禮 ${eff.goldCost} 金），名聲 +${eff.reputation}，全軍忠誠 +${eff.loyalty}。`);
   };
   const handleBetray = () => {
-    // 第八輪：只認生效中（未過期）的同盟／停戰，按勢力配對移除，真的斷盟＋扣名聲忠誠＋日誌
+    // 第九輪：背叛只對真盟友（ally），停戰（truce）不算盟約、不能背叛
     const rel = relations.find(
       (r) =>
-        (r.status === 'ally' || r.status === 'truce') &&
+        r.status === 'ally' &&
         (r.factionA === playerFaction || r.factionB === playerFaction) &&
         (config?.mode === 'battle_royale' ? (r.untilMs ?? 0) > Date.now() : r.untilTurn >= turn)
     );
-    if (!rel) { pushLog('【背叛】目前沒有生效中的同盟／停戰對象可背叛。'); playSound('error'); return; }
+    if (!rel) { pushLog('【背叛】目前沒有真盟友（停戰不算盟約），不能背叛。'); playSound('error'); return; }
     if (!consumeAp(1)) return;
     const target = rel.factionA === playerFaction ? rel.factionB : rel.factionA;
     setRelations((prev) =>
@@ -2371,13 +2433,13 @@ export function App() {
           !(
             ((r.factionA === playerFaction && r.factionB === target) ||
               (r.factionB === playerFaction && r.factionA === target)) &&
-            (r.status === 'ally' || r.status === 'truce')
+            r.status === 'ally'
           )
       )
     );
     setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: reputationAfterBetrayal(reputation) } }));
     setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.max(0, g.loyalty - 5) } : g));
-    pushLog(`【背叛】撕毀與 ${FACTION_META[target].name} 的${rel.status === 'ally' ? '同盟' : '停戰'}！名聲 -30（現 ${reputationAfterBetrayal(reputation)}），全軍忠誠 -5，雙方恢復敵對。`);
+    pushLog(`【背叛】撕毀與 ${FACTION_META[target].name} 的同盟！名聲 -30（現 ${reputationAfterBetrayal(reputation)}），全軍忠誠 -5，雙方恢復敵對。`);
     playSound('error');
   };
   const handleRequestAllyHelp = () => {
@@ -2803,6 +2865,7 @@ export function App() {
                 mode={config.mode}
                 generals={ownedPlayerGenerals}
                 prisoners={prisoners}
+                capturedGenerals={generals.filter((g) => g.faction === playerFaction && g.capturedBy)}
                 economy={playerEcon}
                 shopSaleActive={activeEvent?.id === 'shop_sale'}
                 nodes={nodes}
@@ -3132,7 +3195,7 @@ export function App() {
                 diplomacyFactions={otherFactions().map((f) => ({ id: f, name: FACTION_META[f].name }))}
                 tributeCostGold={tributeCost(reputation)}
                 marriageCostGold={marriageAllianceEffect().goldCost}
-                allyName={(() => { const r = relations.find((x) => (x.status === 'ally' || x.status === 'truce') && (x.factionA === playerFaction || x.factionB === playerFaction) && (config.mode === 'battle_royale' ? (x.untilMs ?? 0) > Date.now() : x.untilTurn >= turn)); return r ? FACTION_META[r.factionA === playerFaction ? r.factionB : r.factionA].name : null; })()}
+                allyName={(() => { const r = relations.find((x) => x.status === 'ally' && (x.factionA === playerFaction || x.factionB === playerFaction) && (config.mode === 'battle_royale' ? (x.untilMs ?? 0) > Date.now() : x.untilTurn >= turn)); return r ? FACTION_META[r.factionA === playerFaction ? r.factionB : r.factionA].name : null; })()}
                 onTribute={handleTribute}
                 onMarriage={handleMarriage}
                 onBetray={handleBetray}
@@ -3141,7 +3204,14 @@ export function App() {
                 onCloudUpload={handleCloudUpload}
                 onCloudDownload={handleCloudDownload}
                 bgmOn={bgmOn}
-                onToggleBgm={() => { const next = !bgmOn; setBgmOn(next); setBgmEnabled(next); }}
+                bgmAudible={bgmAudible}
+                onToggleBgm={() => {
+                  const next = !bgmOn;
+                  setBgmOn(next);
+                  setBgmEnabled(next);
+                  if (next) void unlockAudioAndBgm().then((playing) => setBgmAudible(playing));
+                  else setBgmAudible(false);
+                }}
               />
             )}
           </div>

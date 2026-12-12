@@ -496,6 +496,23 @@ export function loadAchievements(): AchievementProgress[] {
   }
 }
 
+/**
+ * 第九輪成就跨局累計：本局進度與已存進度取最大值、已解鎖不退回。
+ * 舊版只存不讀，新開一局武將任務歸零，單挑成就就從 1/5 變回 0/5。
+ */
+export function mergeAchievementProgress(
+  current: AchievementProgress[],
+  saved: AchievementProgress[]
+): AchievementProgress[] {
+  const savedById = new Map(saved.map((a) => [a.id, a]));
+  return current.map((a) => {
+    const prev = savedById.get(a.id);
+    if (!prev) return a;
+    const progress = Math.max(a.progress, prev.progress ?? 0);
+    return { ...a, progress, unlocked: a.unlocked || prev.unlocked || progress >= a.target };
+  });
+}
+
 export function saveAchievements(list: AchievementProgress[]): void {
   try {
     localStorage.setItem(ACHIEVEMENTS_KEY, JSON.stringify(list));
@@ -653,9 +670,16 @@ export interface ReplayStep {
   index: number;
   turn: number;
   log: string;
-  units: { id: string; name: string; side: string; x: number; y: number; troops: number; morale: number }[];
+  // 第九輪：帶 generalId／faction 才能在回放顯示人物頭像（舊版只有名字首字色塊）
+  units: { id: string; generalId?: string; faction?: string; name: string; side: string; x: number; y: number; troops: number; morale: number }[];
   gateHp: number;
   wallHp: number;
+  // 第九輪：帶地形／攻城資訊，回放棋盤才畫得出城牆與地形（舊版純色塊）
+  gridSize?: number;
+  isSiege?: boolean;
+  terrain?: string[][];
+  maxGateHp?: number;
+  maxWallHp?: number;
 }
 
 /**
@@ -668,9 +692,16 @@ export function makeReplaySteps(battle: {
   units: any[];
   gateHp: number;
   wallHp: number;
+  gridSize?: number;
+  isSiege?: boolean;
+  terrain?: string[][];
+  maxGateHp?: number;
+  maxWallHp?: number;
 }): ReplayStep[] {
   const snapshot = (battle.units ?? []).map((u) => ({
     id: String(u.id ?? ''),
+    generalId: u.generalId ? String(u.generalId) : undefined,
+    faction: u.faction ? String(u.faction) : undefined,
     name: String(u.generalName ?? u.name ?? ''),
     side: String(u.side ?? ''),
     x: Number(u.x ?? 0),
@@ -686,6 +717,11 @@ export function makeReplaySteps(battle: {
     units: snapshot.map((u) => ({ ...u })),
     gateHp: battle.gateHp,
     wallHp: battle.wallHp,
+    gridSize: battle.gridSize,
+    isSiege: battle.isSiege,
+    terrain: battle.terrain,
+    maxGateHp: battle.maxGateHp,
+    maxWallHp: battle.maxWallHp,
   }));
 }
 

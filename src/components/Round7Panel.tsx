@@ -41,6 +41,7 @@ export interface Round7PanelProps {
   onCloudUpload: () => void;
   onCloudDownload: () => void;
   bgmOn: boolean;
+  bgmAudible?: boolean; // 第九輪：音樂是否真的在響（開關開但被自動播放擋住時為 false）
   onToggleBgm: () => void;
 }
 
@@ -65,6 +66,7 @@ export function Round7Panel(props: Round7PanelProps) {
     onCloudUpload,
     onCloudDownload,
     bgmOn,
+    bgmAudible,
     onToggleBgm,
   } = props;
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
@@ -208,8 +210,8 @@ export function Round7Panel(props: Round7PanelProps) {
           <button className="btn-secondary btn-sm touch-target" onClick={onRequestAllyHelp}>
             📯 請求盟友出兵
           </button>
-          <button className="btn-danger btn-sm touch-target" disabled={!allyName} title={allyName ? undefined : '目前沒有生效中的盟約'} onClick={() => setPendingDip('betray')}>
-            🗡 背叛盟友{allyName ? `（${allyName}）` : ''}
+          <button className="btn-danger btn-sm touch-target" disabled={!allyName} title={allyName ? undefined : '目前沒有真盟友（停戰不算盟約），不能背叛'} onClick={() => setPendingDip('betray')}>
+            🗡 背叛盟友{allyName ? `（${allyName}）` : '（無盟友）'}
           </button>
         </div>
         {pendingDip && (
@@ -233,6 +235,11 @@ export function Round7Panel(props: Round7PanelProps) {
                 取消
               </button>
             </div>
+          </div>
+        )}
+        {!allyName && (
+          <div className="hint-text" style={{ marginTop: 6 }}>
+            目前沒有真盟友（停戰不算盟約），「背叛盟友」不能按；先結盟或聯姻才有盟友可背叛。
           </div>
         )}
         <div className="hint-text" style={{ marginTop: 6 }}>
@@ -265,14 +272,17 @@ export function Round7Panel(props: Round7PanelProps) {
         <div className="row-between">
           <div>
             <div className="sub-title">🎵 背景音樂</div>
-            <div className="hint-text">本地生成的循環旋律，不用下載音檔；開關會記在這台裝置上。</div>
+            <div className="hint-text">
+              本地生成的循環旋律，不用下載音檔；開關會記在這台裝置上。
+              {bgmOn && !bgmAudible ? ' 音樂已開啟，點一下畫面任何地方就會開始播放（瀏覽器擋自動播放）。' : ''}
+            </div>
           </div>
           <button
             className={bgmOn ? 'btn-primary btn-sm touch-target' : 'btn-secondary btn-sm touch-target'}
             aria-pressed={bgmOn}
             onClick={onToggleBgm}
           >
-            {bgmOn ? '🔊 開啟中（點我關閉）' : '🔇 已關閉（點我開啟）'}
+            {bgmOn ? (bgmAudible ? '🔊 播放中（點我關閉）' : '🔊 已開啟・點畫面啟用（點我關閉）') : '🔇 已關閉（點我開啟）'}
           </button>
         </div>
       </div>

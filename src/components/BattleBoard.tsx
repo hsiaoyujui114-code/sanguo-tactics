@@ -377,6 +377,33 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
           </div>
         </div>
 
+        {/* 第九輪：戰果視窗——自動結算／手動打完都先顯示勝負與損失，按確認才結算回大地圖。
+            大亂鬥舊版自動結算後戰鬥直接消失、無戰果無戰報，現在結算前一定看得到這張。 */}
+        {battle.finished && (
+          <div className="battle-result-banner" role="alert">
+            <strong>
+              {battle.winner === 'draw'
+                ? '🤝 平手，雙方同歸於盡'
+                : battle.winner === 'attacker'
+                  ? `🏆 攻方獲勝，攻克 ${battle.targetNodeName}！`
+                  : `🛡 守方獲勝，守住 ${battle.targetNodeName}！`}
+            </strong>
+            <span>
+              攻方損失 {formatTroopsWithUnit(battle.summary?.attackerLosses ?? 0)}｜守方損失{' '}
+              {formatTroopsWithUnit(battle.summary?.defenderLosses ?? 0)}
+              {(battle.summary?.capturedGeneralIds?.length ?? 0) > 0
+                ? `｜俘虜 ${battle.summary!.capturedGeneralIds
+                    .map((gid) => GENERAL_SEED_MAP[gid]?.name ?? gid)
+                    .join('、')}`
+                : ''}
+              {battle.winner === 'attacker' && (battle.summary?.goldLooted ?? 0) > 0
+                ? `｜繳獲 ${battle.summary!.goldLooted} 金`
+                : ''}
+            </span>
+            <span className="hint-text">按「確認戰果並返回大地圖」後，城池歸屬、武將位置、戰報與戰績才會正式結算。</span>
+          </div>
+        )}
+
         <div className="battle-body">
           {/* Square Grid */}
           <div
