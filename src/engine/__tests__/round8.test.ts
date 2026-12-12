@@ -217,13 +217,15 @@ describe('戰績每場累計', () => {
 });
 
 describe('人物圖片', () => {
-  it('74 位有圖、18 位無圖保留 SVG，路徑用 BASE_URL 子路徑', () => {
+  it('74 位有圖、18 位無圖保留 SVG，圖片以 data URL 內嵌', () => {
     expect(PORTRAIT_GENERAL_IDS.size).toBe(74);
     expect(hasPortrait('liubei')).toBe(true);
     for (const id of ['lejin', 'lidian', 'chengyu', 'haozhao', 'manchong', 'huangyueying', 'lingtong', 'xusheng', 'chengpu', 'handang', 'zhuhuan', 'huaxiong', 'gaoshun', 'jiling', 'zhurong', 'mengyou', 'wutugu', 'xuyou']) {
       expect(hasPortrait(id)).toBe(false);
     }
-    expect(portraitUrl('liubei')).toContain('portraits/liubei.jpg');
+    expect(portraitUrl('liubei')).toMatch(/^data:image\/jpeg;base64,/);
+    expect(portraitUrl('liubei').length).toBeGreaterThan(1000);
+    expect(portraitUrl('lejin')).toBe('');
   });
 });
 
