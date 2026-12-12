@@ -581,6 +581,30 @@ export function App() {
     [generals, playerFaction]
   );
 
+  // 第七輪成就：必須在下方 `if (!config) return <Lobby/>` 提前 return 之前宣告。
+  // 原本 useEffect 寫在提前 return 之後的 handlers 區，大廳渲染時 hooks 較少、
+  // 開局進遊戲時多一個 useEffect，React 判定 hooks 順序改變（error #310）
+  // 整棵樹卸載＝白屏，快速與大亂鬥都進不去。所有 hooks 都要無條件執行。
+  const reputation = playerEcon?.reputation ?? 70;
+  const achievements = evaluateAchievements({
+    generalsOwned: ownedPlayerGenerals.length,
+    citiesOwned: nodes.filter((n) => n.owner === playerFaction).length,
+    totalCities: nodes.filter((n) => n.type === 'city').length,
+    duelsWon: ownedPlayerGenerals.reduce((a, g) => a + (g.tasks?.duelsWon ?? 0), 0),
+    duelStreak,
+    siegesWon: ownedPlayerGenerals.reduce((a, g) => a + (g.tasks?.siegesWon ?? 0), 0),
+    kills: playerEcon?.kills ?? 0,
+    encirclementWins,
+    surrenders: surrenderCount,
+  });
+  const achievementsKey = achievements.map((a) => a.progress).join(',');
+  useEffect(() => {
+    // 大廳還沒開局時進度是 0，不要把已存的成就進度洗掉
+    if (!config) return;
+    saveAchievements(achievements);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config, achievementsKey]);
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
     [nodes, selectedNodeId]
@@ -2218,20 +2242,8 @@ export function App() {
 
 
   // ===== 第七輪 handlers =====
-  const reputation = playerEcon.reputation ?? 70;
-  const achievements = evaluateAchievements({
-    generalsOwned: ownedPlayerGenerals.length,
-    citiesOwned: nodes.filter((n) => n.owner === playerFaction).length,
-    totalCities: nodes.filter((n) => n.type === 'city').length,
-    duelsWon: ownedPlayerGenerals.reduce((a, g) => a + g.tasks.duelsWon, 0),
-    duelStreak,
-    siegesWon: ownedPlayerGenerals.reduce((a, g) => a + g.tasks.siegesWon, 0),
-    kills: playerEcon.kills,
-    encirclementWins,
-    surrenders: surrenderCount,
-  });
-  useEffect(() => { saveAchievements(achievements); }, [achievements.map((a) => a.progress).join(',')]);
-
+  // reputation / achievements / 成就 useEffect 已移到提前 return 之前（見上方），
+  // 這裡不可再放任何 hook，否則開局又會 hooks 順序改變而白屏。
   const handleBuild = (buildingId: string) => {
     if (!selectedNode) return;
     const id = buildingId as keyof typeof selectedNode.buildings & string;

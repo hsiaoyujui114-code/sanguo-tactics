@@ -70,10 +70,87 @@ export function loadSave(slotId: string): SaveData | null {
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
     if (!data || data.version !== 1 || !data.config || !Array.isArray(data.nodes)) return null;
-    return data;
+    return normalizeSave(data);
   } catch {
     return null;
   }
+}
+
+// 舊存檔相容：後來新增的欄位（buildings、cityId/transfer、reputation、
+// difficulty 等）在舊存檔裡不存在，讀進來先補預設值，缺欄位不要讓遊戲白屏。
+export function normalizeSave(data: SaveData): SaveData {
+  const nodes = (data.nodes || []).map((n) => ({
+    ...n,
+    neighbors: Array.isArray(n.neighbors) ? n.neighbors : [],
+    garrisonTroops: n.garrisonTroops && typeof n.garrisonTroops === 'object' ? n.garrisonTroops : {},
+    defensePreset: n.defensePreset || {
+      generalIds: [],
+      maxTroops: 50000,
+      gridPositions: [],
+      aiPolicy: 'hold' as const,
+      stratagemTriggers: [],
+      allowDuel: true,
+    },
+    buildings: n.buildings || {},
+    gateHp: n.gateHp ?? n.maxGateHp ?? 0,
+    maxGateHp: n.maxGateHp ?? n.gateHp ?? 0,
+    wallHp: n.wallHp ?? n.maxWallHp ?? 0,
+    maxWallHp: n.maxWallHp ?? n.wallHp ?? 0,
+  }));
+  const generals = (Array.isArray(data.generals) ? data.generals : []).map((g) => ({
+    ...g,
+    level: g.level ?? 1,
+    exp: g.exp ?? 0,
+    rank: g.rank ?? 0,
+    stamina: g.stamina ?? 100,
+    maxStamina: g.maxStamina ?? 100,
+    restTurns: g.restTurns ?? 0,
+    loyalty: g.loyalty ?? 80,
+    equippedStratagems: Array.isArray(g.equippedStratagems) ? g.equippedStratagems : [],
+    equipment: g.equipment || {},
+    owned: Boolean(g.owned),
+    tasks: g.tasks || { siegesWon: 0, duelsWon: 0, stratagemsHit: 0, troopsKilled: 0, completedTasks: [] },
+    cityId: g.cityId ?? null,
+    transfer: g.transfer ?? null,
+  }));
+  const economies = { ...(data.economies || {}) } as Record<FactionId, FactionEconomy>;
+  for (const key of Object.keys(economies) as FactionId[]) {
+    const e = economies[key];
+    if (!e) continue;
+    economies[key] = {
+      ...e,
+      gold: e.gold ?? 0,
+      food: e.food ?? 0,
+      troopPool: e.troopPool && typeof e.troopPool === 'object' ? e.troopPool : {},
+      actionPoints: e.actionPoints ?? 3,
+      maxActionPoints: e.maxActionPoints ?? 3,
+      kills: e.kills ?? 0,
+      score: e.score ?? 0,
+      eliminated: Boolean(e.eliminated),
+      inventoryEquipment: Array.isArray(e.inventoryEquipment) ? e.inventoryEquipment : [],
+      reputation: e.reputation ?? 70,
+    };
+  }
+  return {
+    ...data,
+    savedAt: data.savedAt ?? Date.now(),
+    config: {
+      ...data.config,
+      selectedGeneralIds: Array.isArray(data.config.selectedGeneralIds) ? data.config.selectedGeneralIds : [],
+      difficulty: data.config.difficulty ?? 'normal',
+      scenarioId: data.config.scenarioId ?? null,
+    },
+    nodes,
+    generals,
+    economies,
+    turn: data.turn ?? 1,
+    weather: data.weather || 'sunny',
+    marches: Array.isArray(data.marches) ? data.marches : [],
+    shopSlots: Array.isArray(data.shopSlots) ? data.shopSlots : [],
+    gachaPity: data.gachaPity ?? 0,
+    logs: Array.isArray(data.logs) ? data.logs : [],
+    relations: Array.isArray(data.relations) ? data.relations : [],
+  };
 }
 
 export function deleteSave(slotId: string): void {
