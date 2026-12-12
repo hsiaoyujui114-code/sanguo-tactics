@@ -6,7 +6,8 @@
 // 守軍太強就不要去送死，沒目標就把兵調去增援自己最弱的城。
 
 import { UNIT_MAP } from '../data/units';
-import type { FactionId, General, MapNode } from '../types/game';
+import type { Difficulty, FactionId, General, MapNode } from '../types/game';
+import { adjustAiScore } from './round7';
 
 export function garrisonTotal(node: MapNode): number {
   return Object.values(node.garrisonTroops || {}).reduce((s, v) => s + v, 0);
@@ -127,6 +128,7 @@ export function chooseAiMarch(args: {
   aiFaction: FactionId;
   playerFaction: FactionId;
   allowAttackPlayer: boolean;
+  difficulty?: Difficulty; // 第七輪
 }): AiTargetScore | null {
   const { nodes, aiFaction } = args;
   const fromNodes = nodes.filter((n) => n.owner === aiFaction);
@@ -137,11 +139,17 @@ export function chooseAiMarch(args: {
     for (const nbId of from.neighbors) {
       const target = nodes.find((n) => n.id === nbId);
       if (!target || target.owner === aiFaction) continue;
-      const score = scoreAiTarget(from, target, {
+      const rawScore = scoreAiTarget(from, target, {
         aiFaction,
         playerFaction: args.playerFaction,
         allowAttackPlayer: args.allowAttackPlayer,
         attackerTroops,
+      });
+      const score = rawScore <= -100 ? rawScore : adjustAiScore(rawScore, args.difficulty, {
+        targetOwner: target.owner,
+        playerFaction: args.playerFaction,
+        isSupplyCity: target.tier === 'capital' || target.tier === 'famous' || (target.buildings?.farm ?? 0) > 0,
+        targetGarrison: garrisonTotal(target),
       });
       if (score <= 0) continue;
       if (!best || score > best.score) {

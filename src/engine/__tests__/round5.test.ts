@@ -1,5 +1,5 @@
 // 第五輪測試：兵力以萬計、頭像＋事蹟全覆蓋、武將調度、高低地形、出城迎擊。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GENERAL_SEEDS, createInitialGenerals, getCommandCap, UPGRADE_TASK_THRESHOLDS } from '../../data/generals';
 import { GENERAL_DEEDS, getGeneralDeed } from '../../data/deeds';
 import { createMapNodes } from '../../data/maps';
@@ -132,6 +132,8 @@ describe('高低地形', () => {
     }
   });
   it('高打低傷害比較高', () => {
+    // 固定隨機值避免暴擊（10%）讓高低地比較偶爾反轉（原測試 flaky）
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.99);
     const state = makeSiege();
     const atk = state.units.find((u) => u.side === 'attacker')!;
     const def = state.units.find((u) => u.side === 'defender')!;
@@ -141,9 +143,10 @@ describe('高低地形', () => {
     const low = { ...state, elevation: state.elevation.map((row) => [...row]) };
     low.elevation[atk.y][atk.x] = 0;
     low.elevation[def.y][def.x] = 2;
-    expect(calculatePhysicalDamage(high, atk, def).damage).toBeGreaterThan(
-      calculatePhysicalDamage(low, atk, def).damage
-    );
+    const highDmg = calculatePhysicalDamage(high, atk, def).damage;
+    const lowDmg = calculatePhysicalDamage(low, atk, def).damage;
+    rnd.mockRestore();
+    expect(highDmg).toBeGreaterThan(lowDmg);
   });
   it('generateBattleElevation 單獨可用', () => {
     const terrain = [['plain', 'mountain'], ['water', 'forest']] as never;

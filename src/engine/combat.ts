@@ -1,6 +1,7 @@
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
 import { getFormationCounterMult } from '../data/formations';
 import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
+import { navalModifier } from '../utils/round7';
 import {
   BattleState,
   BattleUnit,
@@ -368,9 +369,15 @@ export function calculatePhysicalDamage(
   }
   raw *= getMoraleAttackFactor(attacker);
 
-  // Water modifiers
-  if (atkTerrain === 'water') {
-    raw *= atkDef.category === 'navy' ? 1.3 : 0.8;
+  // Water modifiers（第七輪水戰：船隻、順風逆風、火船；navalModifier 保留水軍1.3/非水軍0.8基準）
+  if (atkTerrain === 'water' || defTerrain === 'water') {
+    raw *= navalModifier({
+      isNavy: atkDef.category === 'navy',
+      terrain: atkTerrain,
+      wind: state.windDirection ?? 'calm',
+      movingEast: defender.x >= attacker.x,
+      fireShip: attacker.status.burnTurns > 0 || defender.status.burnTurns > 0,
+    }).damageMult;
   } else if (atkDef.category === 'navy') {
     raw *= 0.85;
   }

@@ -104,3 +104,114 @@ export function playSound(name: SoundName): void {
     // 音效失敗不影響遊戲
   }
 }
+
+// ===== 第七輪：背景音樂 BGM（Web Audio 本地生成循環旋律，不用外部音檔）=====
+// 五聲音階慢板旋律＋低音伴奏，音量壓低不蓋過音效；開關記在 localStorage，
+// 預設關閉（瀏覽器也不允許沒互動就自動出聲）。任何失敗都靜靜不響，不影響遊戲。
+const BGM_KEY = 'sanguo_bgm_enabled_v1';
+let bgmEnabled = false;
+try {
+  bgmEnabled = localStorage.getItem(BGM_KEY) === '1';
+} catch {
+  bgmEnabled = false;
+}
+let bgmTimer: number | null = null;
+let bgmGain: GainNode | null = null;
+let bgmOscs: OscillatorNode[] = [];
+
+// [頻率, 起始拍]，一拍 0.45 秒，共 32 拍一循環（約 14.4 秒）
+const BGM_MELODY: Array<[number, number, number]> = [
+  [293.66, 0, 2], [440, 2, 2], [493.88, 4, 1], [440, 5, 1], [369.99, 6, 2],
+  [329.63, 8, 2], [369.99, 10, 2], [440, 12, 4],
+  [587.33, 16, 2], [493.88, 18, 2], [440, 20, 1], [369.99, 21, 1], [329.63, 22, 2],
+  [293.66, 24, 2], [329.63, 26, 2], [293.66, 28, 4],
+];
+const BGM_BASS: Array<[number, number, number]> = [
+  [146.83, 0, 8], [110, 8, 8], [98, 16, 8], [146.83, 24, 8],
+];
+const BGM_BEAT = 0.45;
+const BGM_LOOP_MS = 32 * BGM_BEAT * 1000;
+
+export function isBgmEnabled(): boolean {
+  return bgmEnabled;
+}
+
+export function setBgmEnabled(v: boolean): void {
+  bgmEnabled = v;
+  try {
+    localStorage.setItem(BGM_KEY, v ? '1' : '0');
+  } catch {
+    // 忽略
+  }
+  if (v) startBgm();
+  else stopBgm();
+}
+
+function bgmNote(ac: AudioContext, dest: GainNode, freq: number, startBeat: number, beats: number, type: OscillatorType, vol: number): void {
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  const start = ac.currentTime + startBeat * BGM_BEAT;
+  const dur = beats * BGM_BEAT;
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(vol, start + 0.06);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  osc.connect(gain);
+  gain.connect(dest);
+  osc.start(start);
+  osc.stop(start + dur + 0.05);
+  bgmOscs.push(osc);
+  osc.onended = () => {
+    bgmOscs = bgmOscs.filter((o) => o !== osc);
+  };
+}
+
+function scheduleBgmLoop(ac: AudioContext, dest: GainNode): void {
+  for (const [freq, at, beats] of BGM_MELODY) bgmNote(ac, dest, freq, at, beats, 'triangle', 0.5);
+  for (const [freq, at, beats] of BGM_BASS) bgmNote(ac, dest, freq, at, beats, 'sine', 0.35);
+}
+
+export function startBgm(): void {
+  if (!bgmEnabled || bgmTimer !== null) return;
+  const ac = getCtx();
+  if (!ac) return;
+  try {
+    bgmGain = ac.createGain();
+    bgmGain.gain.value = 0.07; // 總音量壓低，不蓋過點擊／戰鬥音效
+    bgmGain.connect(ac.destination);
+    scheduleBgmLoop(ac, bgmGain);
+    bgmTimer = window.setInterval(() => {
+      try {
+        if (bgmGain) scheduleBgmLoop(ac, bgmGain);
+      } catch {
+        stopBgm();
+      }
+    }, BGM_LOOP_MS);
+  } catch {
+    stopBgm();
+  }
+}
+
+export function stopBgm(): void {
+  if (bgmTimer !== null) {
+    window.clearInterval(bgmTimer);
+    bgmTimer = null;
+  }
+  for (const osc of bgmOscs) {
+    try {
+      osc.stop();
+    } catch {
+      // 已停的忽略
+    }
+  }
+  bgmOscs = [];
+  if (bgmGain) {
+    try {
+      bgmGain.disconnect();
+    } catch {
+      // 忽略
+    }
+    bgmGain = null;
+  }
+}

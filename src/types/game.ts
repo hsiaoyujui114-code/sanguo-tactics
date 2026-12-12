@@ -1,6 +1,11 @@
 export type FactionId = 'wei' | 'shu' | 'wu' | 'qun' | 'nanman' | 'neutral';
 
 export type GameMode = 'quick' | 'battle_royale';
+// 第七輪
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export type ScenarioId = 'guandu' | 'chibi' | 'yiling' | 'wuzhangyuan';
+export type BuildingId = 'barracks' | 'farm' | 'market' | 'arrowTower' | 'wall';
+export type CityBuildings = Partial<Record<BuildingId, number>>;
 
 export type CityTier = 'small' | 'medium' | 'capital' | 'famous'; // famous: 名城（高於 capital，如洛陽／長安）
 export type NodeType = 'city' | 'pass' | 'ferry';
@@ -84,6 +89,8 @@ export interface General {
   priceTier?: 'common' | 'elite' | 'legend'; // 聚賢閣定價 300/600/1200
   tasks: GeneralTasks;
   capturedBy?: FactionId | null;
+  customDeed?: string; // 第七輪自創武將事蹟
+  customColor?: string; // 第七輪自創武將頭像配色
   cityId?: string | null; // 駐守城池（第五輪：武將同一時間只能在一個地方）
   // 第五輪：調度中（行軍前往另一城）。行軍中不能出征、不能被選去別處打仗。
   transfer?: {
@@ -193,6 +200,7 @@ export interface MapNode {
   scoutedUntilMs?: number; // 大亂鬥偵察到期時間戳
   hasTreasureBox?: boolean;
   banditTroops?: number;
+  buildings?: CityBuildings; // 第七輪城池建設等級（存檔保存）
 }
 
 export interface MarchOrder {
@@ -207,6 +215,8 @@ export interface MarchOrder {
   startTimeMs: number;
   arriveTimeMs: number;
   isFake?: boolean; // 聲東擊西
+  supplyCut?: boolean; // 第七輪糧道被劫
+  distance?: number; // 第七輪糧道距離（段數）
   bypassPass?: boolean; // 暗度陳倉
 }
 
@@ -268,6 +278,9 @@ export interface BattleState {
   encirclementSides: number;
   encirclementMult: number; // 圍攻傷害倍率（1 + 0.1 × (面數 − 1)，上限 1.3）
   surrenderedGeneralIds: string[]; // 第六輪：勸降成功、當場投降的武將（戰後必定俘虜，不經隨機判定）
+  windDirection?: 'east' | 'west' | 'calm'; // 第七輪水戰風向
+  isNaval?: boolean; // 第七輪水戰（河川主題）
+  replaySteps?: unknown[]; // 第七輪完整回放步驟（型別見 utils/round7 ReplayStep）
   turn: number;
   activeSide: 'attacker' | 'defender';
   weather: WeatherType;
@@ -370,6 +383,7 @@ export interface FactionEconomy {
   score: number;
   eliminated: boolean;
   inventoryEquipment: string[];
+  reputation?: number; // 第七輪名聲 0..100（背叛/處斬下降，聯姻/釋放上升）
   supplyReductionActive?: boolean; // 釜底抽薪 debuff turns
   supplyDebuffTurns?: number;
 }
@@ -406,4 +420,9 @@ export interface RoomConfig {
   newbieProtection?: boolean;
   bountyEnabled?: boolean;
   wsUrl?: string;
+  difficulty?: Difficulty; // 第七輪 AI 難度
+  scenarioId?: ScenarioId | null; // 第七輪歷史戰役
+  scenarioObjective?: string;
+  useCustomMap?: boolean; // 第七輪自創地圖
+  useCustomGeneral?: boolean; // 第七輪自創武將加入開局
 }

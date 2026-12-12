@@ -2,6 +2,7 @@ import { counterFormationsAgainst, formationMatchup } from '../data/formations';
 import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
 import { pickWeakestEnemy } from '../utils/ai';
+import { encirclementAfterReinforcement } from '../utils/round7';
 import {
   BattleState,
   BattleUnit,
@@ -264,6 +265,8 @@ export function createBattleState(params: {
     terrain,
     elevation,
     sallyUsed: false,
+    windDirection: params.weather === 'wind' ? 'east' : params.node.battlefieldTheme === 'river' ? 'west' : 'calm',
+    isNaval: params.node.battlefieldTheme === 'river' || params.node.type === 'ferry',
     encirclementSides,
     encirclementMult,
     surrenderedGeneralIds: [],
@@ -303,12 +306,13 @@ export function createBattleState(params: {
 
 // 第六輪：援軍加入進行中的戰鬥——另一路人馬（多面圍攻的第二路、遲到的行軍）
 // 抵達正在開戰的城池時，不再另開一場戰鬥，而是直接加入同一場戰鬥
-// （攻方出生在左側、守方出生在右側，找空格落點；圍攻加成在開戰時已按面數算好，不重算）。
+// （攻方出生在左側、守方出生在右側，找空格落點；第七輪起晚到援軍會補算圍攻加成）。
 export function addBattleReinforcements(
   prev: BattleState,
   side: 'attacker' | 'defender',
   faction: FactionId,
-  members: BattleArmyMember[]
+  members: BattleArmyMember[],
+  addedSides = 1
 ): BattleState {
   if (prev.finished || members.length === 0) return prev;
   const state: BattleState = structuredClone(prev);
@@ -335,6 +339,22 @@ export function addBattleReinforcements(
   state.logs.push(
     `【援軍抵達】${members.map((m) => m.general.name).join('、')} 加入戰場（${side === 'attacker' ? '攻方' : '守方'}）！`
   );
+  // 第七輪缺口B：晚到援軍補算圍攻——面數增加時傷害倍率與守軍士氣跟著更新，不只算開戰當下
+  if (side === 'attacker' && addedSides > 0) {
+    const before = state.encirclementSides ?? 1;
+    const after = encirclementAfterReinforcement(before, addedSides);
+    if (after.sides > before) {
+      const extraMorale = after.moralePenalty - 5 * Math.max(0, before - 1);
+      state.encirclementSides = after.sides;
+      state.encirclementMult = after.mult;
+      for (const u of state.units) {
+        if (u.side !== 'defender' || u.troops <= 0) continue;
+        u.morale = Math.max(0, u.morale - Math.max(0, extraMorale));
+        if (after.noRetreat) u.status.noRetreatTurns = Math.max(u.status.noRetreatTurns, 2);
+      }
+      state.logs.push(`【圍攻補算】援軍形成第 ${after.sides} 面合圍！攻方傷害 ×${after.mult.toFixed(1)}，守軍士氣再 -${Math.max(0, extraMorale)}${after.noRetreat ? '，守軍無路可退' : ''}！`);
+    }
+  }
   return state;
 }
 

@@ -10,6 +10,7 @@ import type {
   MapNode,
   MarchOrder,
   RoomConfig,
+  DiplomacyRelation,
   ShopSlot,
   WeatherType,
 } from '../types/game';
@@ -27,6 +28,7 @@ export interface SaveData {
   shopSlots: ShopSlot[];
   gachaPity: number;
   logs: string[];
+  relations?: DiplomacyRelation[]; // 第七輪外交狀態（含建築在 nodes、名聲在 economies 一併保存）
 }
 
 export interface SaveSlotInfo {
@@ -112,6 +114,7 @@ export function buildSaveData(args: {
   shopSlots: ShopSlot[];
   gachaPity: number;
   logs: string[];
+  relations?: DiplomacyRelation[]; // 第七輪外交狀態（含建築在 nodes、名聲在 economies 一併保存）
 }): SaveData {
   return { version: 1, savedAt: Date.now(), ...args };
 }

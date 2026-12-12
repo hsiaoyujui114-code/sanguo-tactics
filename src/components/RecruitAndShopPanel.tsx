@@ -73,7 +73,7 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
       {subTab === 'troops' && (
         <>
           <div className="hint-text">
-            📍 招募地：{recruitCityName ? `${recruitCityName}（兵直接進駐${recruitCityName}守軍，也進總兵力池）` : '未選城'}。想換城招募，先到「據點／出征」點另一座己方城。
+            📍 招募地：{recruitCityName ? `${recruitCityName}（兵直接進駐${recruitCityName}守軍，也進總兵力池）` : '⚠️ 目前選的不是自己的城，不能招募——請先到「據點／出征」點一座己方城'}。
           </div>
           <div className="btn-wrap">
             {([1, 2, 3] as const).map((t) => (
@@ -112,7 +112,7 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
                   <div className="unit-actions">
                     <button
                       className="btn-primary btn-sm"
-                      disabled={locked || economy.gold < u.costGold * 10 || (mode === 'quick' && economy.actionPoints < 1)}
+                      disabled={!recruitCityName || locked || economy.gold < u.costGold * 10 || (mode === 'quick' && economy.actionPoints < 1)}
                       onClick={() => onRecruitTroops(u.id, 10000)}
                     >
                       徵 1萬 ({u.costGold * 10}金)

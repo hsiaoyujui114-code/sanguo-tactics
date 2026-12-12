@@ -1315,3 +1315,356 @@ select {
   align-items: flex-start;
   gap: 8px;
 }
+
+/* ===== 第七輪：建設／成就／外交／回放／自創編輯器／戰鬥動畫／手機觸控 ===== */
+/* 只新增 round7-*／replay-*／custom-editor-* 等新 class，不改既有規則，桌面不受影響 */
+
+.touch-target {
+  min-height: 44px;
+}
+
+.round7-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.round7-section .sub-title {
+  margin-bottom: 8px;
+}
+.round7-level {
+  font-size: 11px;
+  color: var(--gold-bright);
+}
+.round7-pips {
+  display: flex;
+  gap: 3px;
+  margin-top: 4px;
+}
+.round7-pip {
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
+  background: #17120c;
+  border: 1px solid rgba(212, 174, 106, 0.35);
+}
+.round7-pip.on {
+  background: var(--gold);
+}
+.round7-ach-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.round7-ach {
+  background: #1d160f;
+  border: 1px solid rgba(212, 174, 106, 0.25);
+  border-radius: 8px;
+  padding: 8px;
+  opacity: 0.75;
+}
+.round7-ach.unlocked {
+  border-color: var(--gold);
+  background: rgba(212, 174, 106, 0.12);
+  opacity: 1;
+}
+.round7-progress {
+  height: 8px;
+  border-radius: 4px;
+  background: #17120c;
+  border: 1px solid rgba(212, 174, 106, 0.3);
+  overflow: hidden;
+  margin: 6px 0 4px;
+}
+.round7-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b87414, var(--gold-bright));
+  transition: width 0.3s ease;
+}
+.round7-loyalty {
+  font-size: 12px;
+  color: #86efac;
+}
+.round7-loyalty.low {
+  color: #f87171;
+  font-weight: 700;
+}
+.round7-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-text);
+  white-space: pre-wrap;
+}
+
+/* 回放 */
+.replay-card {
+  max-width: 960px;
+}
+.replay-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+}
+.replay-meta {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.replay-progress {
+  margin-bottom: 10px;
+}
+.replay-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 480px) 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.replay-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  background: #140f0a;
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 4px;
+  aspect-ratio: 1 / 1;
+}
+.replay-cell {
+  background: #2b2319;
+  border: 1px solid #18120c;
+  border-radius: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 0;
+  overflow: hidden;
+}
+.replay-unit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  flex: none;
+}
+.replay-unit.attacker {
+  background: radial-gradient(circle at 35% 30%, #f87171, #991b1b);
+  border: 1.5px solid #fecaca;
+}
+.replay-unit.defender {
+  background: radial-gradient(circle at 35% 30%, #60a5fa, #1e3a8a);
+  border: 1.5px solid #bfdbfe;
+}
+.replay-legend {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.replay-legend.attacker {
+  background: #dc2626;
+}
+.replay-legend.defender {
+  background: #2563eb;
+}
+.replay-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.replay-log {
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.replay-unit-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.replay-controls {
+  align-items: center;
+  margin-top: 12px;
+}
+.replay-seek {
+  flex: 1;
+  min-width: 120px;
+  min-height: 44px;
+}
+
+/* 自創編輯器 */
+.custom-editor-card {
+  max-width: 960px;
+}
+.custom-editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.custom-editor-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.custom-editor-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  border: 2px solid var(--gold);
+  flex: none;
+}
+.custom-editor-form input[type='range'] {
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+}
+.custom-editor-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.custom-editor-color-row input[type='color'] {
+  width: 56px;
+  height: 40px;
+  padding: 2px;
+  cursor: pointer;
+}
+.custom-editor-city-list {
+  max-height: 380px;
+  overflow-y: auto;
+}
+.custom-editor-error {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(153, 27, 27, 0.35);
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  font-size: 12px;
+}
+.custom-editor-ok {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(21, 128, 61, 0.3);
+  border: 1px solid #4ade80;
+  color: #bbf7d0;
+  font-size: 12px;
+}
+
+/* 戰鬥動畫：受擊抖動／火攻閃爍／單挑對衝（父層把 class 加到單位 token 上即可） */
+@keyframes battle-hit {
+  0% { transform: translateX(0); filter: brightness(1); }
+  20% { transform: translateX(-4px); filter: brightness(2.2) saturate(0.4); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); filter: brightness(1.6); }
+  80% { transform: translateX(2px); }
+  100% { transform: translateX(0); filter: brightness(1); }
+}
+@keyframes battle-fire {
+  0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0); filter: brightness(1); }
+  30% { box-shadow: 0 0 18px 6px rgba(249, 115, 22, 0.85); filter: brightness(1.9) hue-rotate(-18deg); }
+  55% { box-shadow: 0 0 10px 3px rgba(234, 88, 12, 0.6); filter: brightness(1.4); }
+  80% { box-shadow: 0 0 16px 5px rgba(249, 115, 22, 0.75); filter: brightness(1.7) hue-rotate(-12deg); }
+  100% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0); filter: brightness(1); }
+}
+@keyframes battle-duel {
+  0% { transform: translateX(0) scale(1); }
+  35% { transform: translateX(10px) scale(1.14); }
+  50% { transform: translateX(6px) scale(1.08) rotate(-3deg); }
+  65% { transform: translateX(10px) scale(1.14) rotate(3deg); }
+  100% { transform: translateX(0) scale(1); }
+}
+.battle-anim-hit {
+  animation: battle-hit 0.45s ease;
+}
+.battle-anim-fire {
+  animation: battle-fire 0.8s ease;
+}
+.battle-anim-duel {
+  animation: battle-duel 0.6s ease;
+  z-index: 3;
+  position: relative;
+}
+
+/* 手機：按鈕／格子／輸入放大好觸控，桌面（>640px）完全不套用 */
+@media (max-width: 640px) {
+  button {
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  .btn-sm,
+  .btn-mini {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  input,
+  select {
+    min-height: 44px;
+    font-size: 16px; /* 防 iOS 點輸入框自動放大 */
+  }
+  .custom-editor-form input[type='range'] {
+    min-height: 44px;
+  }
+  .modal-card,
+  .modal-card.wide,
+  .replay-card,
+  .custom-editor-card {
+    max-width: 100%;
+    max-height: 96vh;
+    padding: 12px;
+    border-radius: 10px;
+  }
+  .round7-ach-grid,
+  .custom-editor-grid,
+  .replay-layout {
+    grid-template-columns: 1fr;
+  }
+  .replay-grid {
+    width: 100%;
+  }
+  .replay-unit {
+    width: 26px;
+    height: 26px;
+    font-size: 14px;
+  }
+  .grid-tile {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .square-grid {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .unit-row {
+    padding: 10px;
+  }
+  .side-tabs button,
+  .sub-tabs button {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  .custom-editor-city-list {
+    max-height: 300px;
+  }
+}
+
+/* 第七輪：地圖縮放按鈕（手機好點，桌面不擋地圖） */
+.map-zoom-controls { position: absolute; top: 14px; right: 14px; z-index: 5; display: flex; gap: 6px; }
+.map-zoom-controls button { min-width: 44px; min-height: 44px; font-size: 16px; border-radius: 8px; }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { FACTION_META } from '../data/maps';
 import { formatTroops } from '../utils/format';
 import { FactionId, GameMode, General, MapNode, MarchOrder } from '../types/game';
@@ -30,6 +30,27 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
 }) => {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
+  // 第七輪手機操作：地圖可拖曳平移＋按鈕縮放（觸控 pointer 事件，桌面滑鼠也能拖）。
+  // 拖超過 6px 就不算點城，避免滑地圖時誤選城池。
+  const [view, setView] = useState({ x: 0, y: 0, w: 980 });
+  const dragRef = useRef<{ startX: number; startY: number; viewX: number; viewY: number; moved: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+  const viewH = (view.w * 600) / 980;
+  const clampView = (v: { x: number; y: number; w: number }) => {
+    const w = Math.max(320, Math.min(980, v.w));
+    const h = (w * 600) / 980;
+    return {
+      w,
+      x: Math.max(0, Math.min(980 - w, v.x)),
+      y: Math.max(0, Math.min(600 - h, v.y)),
+    };
+  };
+  const zoomBy = (factor: number) =>
+    setView((v) => {
+      const w = Math.max(320, Math.min(980, v.w * factor));
+      return clampView({ w, x: v.x + (v.w - w) / 2, y: v.y + ((v.w - w) * 600) / 980 / 2 });
+    });
+
   // 偵察情報只在期限內有效：快速遊戲看回合，大亂鬥看時間戳
   const scoutVisible = (node: MapNode) => {
     if (node.owner === playerFaction) return true;
@@ -54,8 +75,38 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
   }
 
   return (
-    <div className="map-wrapper">
-      <svg viewBox="0 0 980 600" className="strategic-svg">
+    <div className="map-wrapper" style={{ position: 'relative' }}>
+      <div className="map-zoom-controls">
+        <button type="button" className="touch-target" onClick={() => zoomBy(0.75)} aria-label="放大地圖">＋</button>
+        <button type="button" className="touch-target" onClick={() => zoomBy(1.33)} aria-label="縮小地圖">－</button>
+        <button type="button" className="touch-target" onClick={() => setView({ x: 0, y: 0, w: 980 })}>全圖</button>
+      </div>
+      <svg
+        viewBox={`${view.x} ${view.y} ${view.w} ${viewH}`}
+        className="strategic-svg"
+        style={{ touchAction: 'none', cursor: 'grab' }}
+        onPointerDown={(e) => {
+          dragRef.current = { startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y, moved: false };
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          if (!d) return;
+          const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+          const scale = view.w / Math.max(1, rect.width);
+          const dx = (e.clientX - d.startX) * scale;
+          const dy = (e.clientY - d.startY) * scale;
+          if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) > 6) d.moved = true;
+          if (d.moved) setView((v) => clampView({ ...v, x: d.viewX - dx, y: d.viewY - dy }));
+        }}
+        onPointerUp={() => {
+          if (dragRef.current?.moved) {
+            suppressClickRef.current = true;
+            setTimeout(() => { suppressClickRef.current = false; }, 50);
+          }
+          dragRef.current = null;
+        }}
+        onPointerLeave={() => { dragRef.current = null; }}
+      >
         <defs>
           {/* Warm antique silk-parchment map background */}
           <radialGradient id="parchmentBg" cx="50%" cy="48%" r="65%">
@@ -249,10 +300,12 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           return (
             <g
               key={node.id}
-              onClick={() => onSelectNode(node.id)}
+              onClick={() => { if (!suppressClickRef.current) onSelectNode(node.id); }}
               style={{ cursor: 'pointer' }}
               filter="url(#nodeGlow)"
             >
+              {/* 第七輪：透明大觸控圈，手機手指好點、不誤觸鄰城 */}
+              <circle cx={node.x} cy={node.y} r={r + 12} fill="transparent" />
               {isSelected && (
                 <circle
                   cx={node.x}
