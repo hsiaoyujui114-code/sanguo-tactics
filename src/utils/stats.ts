@@ -28,6 +28,7 @@ export interface BattleReport {
   capturedGeneralIds: string[];
   goldLooted: number;
   logLines: string[];
+  replaySteps?: unknown[]; // 第七輪完整回放步驟
 }
 
 const STATS_KEY = 'sanguo_stats_v1';

@@ -93,7 +93,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
                 {/* 第五輪：英勇事蹟 */}
                 <div className="sub-box">
                   <div className="sub-title">🏅 英勇事蹟</div>
-                  <div className="deed-text">{g.title ? `「${g.title}」——` : ''}{getGeneralDeed(g.id)}</div>
+                  <div className="deed-text">{g.title ? `「${g.title}」——` : ''}{g.customDeed || getGeneralDeed(g.id)}</div>
                 </div>
 
                 {/* 第五輪：人員調動 */}

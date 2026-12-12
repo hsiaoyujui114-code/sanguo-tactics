@@ -328,6 +328,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   {battle.maxWallHp}
                 </span>
               )}
+              {battle.isNaval && <span className="badge highlight">水戰｜風向：{battle.windDirection === 'east' ? '東風（向東順風）' : battle.windDirection === 'west' ? '西風（向西順風）' : '無風'}｜水軍水上優勢、火船加傷</span>}
               {(battle.encirclementSides ?? 1) >= 2 && (
                 <span className="badge highlight">
                   ⚔ 圍攻 {battle.encirclementSides} 面：攻方傷害 ×
@@ -424,7 +425,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       {elev === 0 && t !== 'water' && <span className="tile-elev">▽低</span>}
                       {unit && (
                         <div
-                          className={`unit-token side-${unit.side} ${unit.acted ? 'acted' : ''}`}
+                          className={`unit-token side-${unit.side} ${unit.acted ? 'acted' : ''} ${unit.status.burnTurns > 0 ? 'battle-anim-fire' : unit.acted ? 'battle-anim-hit' : ''}`}
                           style={{
                             borderColor: FACTION_META[unit.faction].color,
                             backgroundColor: FACTION_META[unit.faction].bg,
@@ -441,7 +442,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                           <div className="token-name">{unit.generalName}</div>
                           <div className="token-troops">{formatTroops(unit.troops)}</div>
                           <div className="token-sub">
-                            {UNIT_MAP[unit.unitId]?.name.slice(0, 3)}
+                            {UNIT_MAP[unit.unitId]?.category === 'navy' && t === 'water' ? '船・' : ''}{UNIT_MAP[unit.unitId]?.name.slice(0, 3)}
                             {unit.status.confusedTurns > 0 ? ' 暈' : ''}
                             {unit.status.burnTurns > 0 ? ' 火' : ''}
                             {unit.status.chainedTurns > 0 ? ' 鎖' : ''}
@@ -712,7 +713,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
         {/* 5-Round Duel Modal */}
         {battle.duel && (
           <div className="duel-overlay">
-            <div className="duel-card">
+            <div className="duel-card battle-anim-duel">
               <h3>武將單挑（第 {battle.duel.round} / 5 回合）</h3>
               <div className="duel-bars">
                 <div>

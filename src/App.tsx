@@ -9,11 +9,16 @@ import { SaveLoadModal } from './components/SaveLoadModal';
 import { StatsModal } from './components/StatsModal';
 import { StrategicMap } from './components/StrategicMap';
 import { TutorialModal } from './components/TutorialModal';
+import { Round7Panel } from './components/Round7Panel';
+import { ReplayViewer } from './components/ReplayViewer';
 import { chooseAiMarch, chooseAiReinforce, encirclementSidesFor, garrisonTotal, pickAiUnitId, pickBestAiGenerals, quickEncirclementSides } from './utils/ai';
 import { formatTroops, formatTroopsWithUnit } from './utils/format';
 import { findCityPath, generalMarchBlockReason, settleTransfers, transferSeconds, transferTurns } from './utils/transfer';
 import { buildSaveData, deleteSave, listSaves, loadSave, saveGame, type SaveSlotInfo } from './utils/saveGame';
-import { isSoundEnabled, playSound, setSoundEnabled } from './utils/sound';
+import { isBgmEnabled, isSoundEnabled, playSound, setBgmEnabled, setSoundEnabled } from './utils/sound';
+import { BUILDINGS, SCENARIOS } from './data/round7';
+import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
+import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
 import { listBattleReports, loadStats, recordBattleReport, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
 import {
@@ -89,7 +94,7 @@ export function App() {
   const [generals, setGenerals] = useState<General[]>([]);
   const [economies, setEconomies] = useState<Record<FactionId, FactionEconomy>>({} as Record<FactionId, FactionEconomy>);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'city' | 'generals' | 'recruit' | 'diplomacy'>('city');
+  const [activeTab, setActiveTab] = useState<'city' | 'generals' | 'recruit' | 'diplomacy' | 'round7'>('city');
 
   // Turn & Time
   const [turn, setTurn] = useState(1);
@@ -123,6 +128,12 @@ export function App() {
   const [battleReports, setBattleReports] = useState<BattleReport[]>(() => listBattleReports());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
   const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
+  // 第七輪
+  const [bgmOn, setBgmOn] = useState<boolean>(() => isBgmEnabled());
+  const [replaySteps, setReplaySteps] = useState<ReplayStep[] | null>(null);
+  const [duelStreak, setDuelStreak] = useState(0);
+  const [encirclementWins, setEncirclementWins] = useState(0);
+  const [surrenderCount, setSurrenderCount] = useState(0);
   const gameRecordedRef = useRef(false);
 
   // March composer state
@@ -159,7 +170,8 @@ export function App() {
       isAutoDef: boolean,
       isAutoAtk?: boolean,
       originNodeId?: string,
-      encirclementSides?: number
+      encirclementSides?: number,
+      supplyMoralePenalty?: number
     ) => void,
     pushLog: (() => {}) as (msg: string) => void, // 佔位值，見上方註解
     shopRefreshSec,
@@ -339,7 +351,15 @@ export function App() {
         score: 0,
         eliminated: false,
         inventoryEquipment: [],
+        reputation: 70,
       };
+      // 第七輪難度：AI 開局兵池按難度縮放
+      if (f !== cfg.playerFaction) {
+        const mult = difficultyParams(cfg.difficulty).aiTroopMult;
+        for (const k of Object.keys(initEcon[f].troopPool)) {
+          initEcon[f].troopPool[k] = Math.round(initEcon[f].troopPool[k] * mult);
+        }
+      }
     }
 
     // Assign player's starter city default defense preset（複製一份再改，不直接改 createMapNodes 回傳的物件）
@@ -360,20 +380,41 @@ export function App() {
           )
         : initNodes;
 
-    setConfig(cfg);
-    setNodes(startNodes);
-    // 第五輪：武將一開始就有人在的城——玩家武將駐守起始城，AI 武將駐守該勢力第一座城；
-    // 之後出征、調動、戰後都會更新 cityId，同一時間一位武將只在一個地方。
-    const firstCityOf = (f: FactionId) => startNodes.find((n) => n.owner === f)?.id || null;
-    setGenerals(
-      initGens.map((g) => ({
-        ...g,
-        cityId: g.faction === cfg.playerFaction ? playerCity?.id || null : firstCityOf(g.faction),
-        transfer: null,
-      }))
-    );
-    setEconomies(initEcon);
-    setSelectedNodeId(playerCity?.id || initNodes[0].id);
+    // 第七輪：歷史戰役／自創地圖／自創武將套用到開局
+    let finalNodes = startNodes;
+    let finalGens: General[] = initGens.map((g) => ({
+      ...g,
+      cityId: g.faction === cfg.playerFaction ? playerCity?.id || null : (startNodes.find((n) => n.owner === g.faction)?.id || null),
+      transfer: null,
+    }));
+    let finalEcon = initEcon;
+    let scenarioObjective = '';
+    if (cfg.scenarioId) {
+      const applied = applyScenario(finalNodes, finalGens, finalEcon, cfg.scenarioId, cfg.playerFaction);
+      finalNodes = applied.nodes;
+      finalGens = applied.generals;
+      finalEcon = applied.economies as typeof initEcon;
+      scenarioObjective = applied.objective;
+    }
+    if (cfg.useCustomMap) {
+      const cm = loadCustomMap();
+      if (cm) finalNodes = applyCustomMap(finalNodes, cm);
+    }
+    if (cfg.useCustomGeneral) {
+      const cg = loadCustomGeneral();
+      if (cg) {
+        const gen = customGeneralToGeneral(cg);
+        gen.faction = cfg.playerFaction;
+        gen.cityId = finalNodes.find((n) => n.owner === cfg.playerFaction)?.id || null;
+        finalGens = [...finalGens.filter((g) => g.id !== gen.id), gen];
+      }
+    }
+    const finalPlayerCity = finalNodes.find((n) => n.owner === cfg.playerFaction) || playerCity;
+    setConfig({ ...cfg, scenarioObjective: scenarioObjective || cfg.scenarioObjective });
+    setNodes(finalNodes);
+    setGenerals(finalGens);
+    setEconomies(finalEcon);
+    setSelectedNodeId(finalPlayerCity?.id || initNodes[0].id);
     setMarchGenIds(starterGens[0] ? [starterGens[0].id] : []);
     setTurn(1);
     setWeather('sunny');
@@ -391,7 +432,7 @@ export function App() {
     setLogs([
       `開局成功！房間代碼：${cfg.roomCode}｜模式：${
         cfg.mode === 'battle_royale' ? '大亂鬥（即時無等待）' : '快速遊戲（回合制）'
-      }｜勢力：${FACTION_META[cfg.playerFaction].name}`,
+      }｜勢力：${FACTION_META[cfg.playerFaction].name}｜AI難度：${cfg.difficulty === 'easy' ? '簡單' : cfg.difficulty === 'hard' ? '困難' : '普通'}${scenarioObjective ? `｜劇本目標：${scenarioObjective}` : ''}`,
     ]);
 
     brSecRef.current = 0;
@@ -418,6 +459,7 @@ export function App() {
         shopSlots,
         gachaPity,
         logs,
+        relations,
       })
     );
     pushLog(ok ? `【存檔】已存到 ${slotId === 'autosave' ? '自動存檔' : slotId}。` : '【存檔】存檔失敗（瀏覽器儲存空間不足？）。');
@@ -441,7 +483,7 @@ export function App() {
     setTurn(data.turn);
     setWeather(data.weather);
     setActiveEvent(null);
-    setRelations([]);
+    setRelations(data.relations || []);
     setMarches(data.marches || []);
     setShopSlots(data.shopSlots || []);
     setShopRefreshSec(60);
@@ -522,6 +564,7 @@ export function App() {
         shopSlots,
         gachaPity,
         logs,
+        relations,
       })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -572,6 +615,18 @@ export function App() {
   }, [config, nowMs, matchStartMs]);
 
   // Helper: Launch tactical battle
+  // 第七輪完整回放：每一步操作都記一張當下快照（單位位置／兵力／士氣／城門城牆），
+  // 不是戰後用最終狀態假裝每一步。自動戰鬥記開戰＋結束兩張。
+  const replaySnapshot = (state: BattleState, index: number): ReplayStep => ({
+    ...makeReplaySteps({ ...state, logs: [state.logs[state.logs.length - 1] || '戰鬥開始'] })[0],
+    index,
+  });
+  const handleBattleUpdate = (next: BattleState) => {
+    const prevSteps = (next.replaySteps as ReplayStep[] | undefined) || [];
+    const steps = [...prevSteps, replaySnapshot(next, prevSteps.length)].slice(-300);
+    setBattle({ ...next, replaySteps: steps });
+  };
+
   const triggerBattle = (
     targetNode: MapNode,
     atkFaction: FactionId,
@@ -582,7 +637,8 @@ export function App() {
     isAutoDef: boolean,
     isAutoAtk = false,
     originNodeId?: string,
-    encirclementSides?: number // 第六輪：圍攻面數（不傳 = 單面）
+    encirclementSides?: number, // 第六輪：圍攻面數（不傳 = 單面）
+    supplyMoralePenalty = 0 // 第七輪糧道：糧不足／斷糧時攻方士氣懲罰（真扣士氣，不只寫 log）
   ) => {
     const attackers: BattleArmyMember[] = atkGenIds
       .map((gid) => generals.find((g) => g.id === gid))
@@ -663,11 +719,31 @@ export function App() {
       defensePreset: defPreset,
       originNodeId,
       encirclementSides,
-      moraleBonus: { attacker: emperorMorale(atkFaction), defender: emperorMorale(targetNode.owner) },
+      moraleBonus: {
+        attacker: emperorMorale(atkFaction) - supplyMoralePenalty,
+        // 第七輪建設：兵營／箭塔／城牆提升駐軍士氣
+        defender: emperorMorale(targetNode.owner) + buildingEffects(targetNode.buildings).garrisonMorale,
+      },
     });
 
+    // 第七輪建設：箭塔開戰箭雨——先射攻方先鋒一輪（每級 800 傷）
+    const arrowDmg = buildingEffects(targetNode.buildings).arrowDamage;
+    if (arrowDmg > 0) {
+      const vanguard = bState.units.find((u) => u.side === 'attacker' && u.troops > 0);
+      if (vanguard) {
+        const dealt = Math.min(arrowDmg, Math.max(0, vanguard.troops - 1));
+        vanguard.troops -= dealt;
+        bState.logs.push(`【箭塔】${targetNode.name} 箭塔萬箭齊發，${vanguard.generalName} 部隊損失 ${dealt} 兵！`);
+      }
+    }
+    if (supplyMoralePenalty > 0) {
+      bState.logs.push(`【糧道】攻方糧草不繼，全軍士氣 -${supplyMoralePenalty}！`);
+    }
+
+    bState.replaySteps = [replaySnapshot(bState, 0)];
     if (isAutoAtk && isAutoDef) {
       const resolved = resolveFullAutoBattle(bState);
+      resolved.replaySteps = [replaySnapshot(bState, 0), replaySnapshot(resolved, 1)];
       applyBattleResult(resolved);
     } else {
       setBattle(bState);
@@ -918,6 +994,7 @@ export function App() {
         capturedGeneralIds: summary.capturedGeneralIds,
         goldLooted: summary.goldLooted,
         logLines: finalBattle.logs.slice(-20),
+        replaySteps: finalBattle.replaySteps && finalBattle.replaySteps.length > 0 ? finalBattle.replaySteps : makeReplaySteps(finalBattle),
       })
     );
     broadcastWs({
@@ -932,6 +1009,12 @@ export function App() {
     });
     if (finalBattle.attackerFaction === playerFaction || finalBattle.defenderFaction === playerFaction) {
       playSound(atkWon === (finalBattle.attackerFaction === playerFaction) && !isDraw ? 'victory' : isDraw ? 'click' : 'defeat');
+      // 第七輪成就計數：圍攻勝、勸降、單挑連勝
+      const playerWon = !isDraw && atkWon === (finalBattle.attackerFaction === playerFaction);
+      if (playerWon && finalBattle.attackerFaction === playerFaction && (finalBattle.encirclementSides ?? 1) >= 2) setEncirclementWins((v) => v + 1);
+      if (finalBattle.surrenderedGeneralIds?.length) setSurrenderCount((v) => v + finalBattle.surrenderedGeneralIds.length);
+      const duelWins = Object.entries(finalBattle.duelWinsByGeneral || {}).filter(([gid]) => latestRef.current.generals.find((g) => g.id === gid)?.faction === playerFaction).reduce((a, [, v]) => a + v, 0);
+      setDuelStreak((v) => (duelWins > 0 ? v + duelWins : 0));
     }
 
     // 戰後若玩家失去所有城池，立即判敗（不只在回合結束時檢查）
@@ -1189,7 +1272,7 @@ export function App() {
             // 敵軍來襲：已有警報在等處理時不覆蓋舊警報（舊的會憑空消失），改由自動防禦立即迎戰
             if (alertActive || alertSetThisTick) {
               L.pushLog(`⚠️ 另一路${FACTION_META[m.owner].name} 軍同時兵臨 ${target.name}，自動防禦立即迎戰！`);
-              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
             } else {
               setIncomingAlert({
                 id: m.id,
@@ -1225,16 +1308,18 @@ export function App() {
                   formation: m.formation,
                 }));
               if (members.length > 0) {
+                const sidesNow = encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId);
+                const addedSides = Math.max(0, sidesNow - (openBattle.encirclementSides ?? 1));
                 setBattle((prev) =>
-                  prev ? addBattleReinforcements(prev, 'attacker', m.owner, members) : prev
+                  prev ? addBattleReinforcements(prev, 'attacker', m.owner, members, addedSides) : prev
                 );
                 L.pushLog(`【援軍會師】${members.map((x) => x.general.name).join('、')} 抵達 ${target.name}，加入正在進行的戰鬥！`);
               }
             } else {
-              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
             }
           } else {
-            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId));
+            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
           }
         } else {
           remaining.push(m);
@@ -1266,17 +1351,18 @@ export function App() {
             generals: L.generals,
             aiFaction,
             playerFaction: L.playerFaction,
-            allowAttackPlayer: protSec === 0 && !atPeaceWithPlayer,
+            allowAttackPlayer: protSec === 0 && !atPeaceWithPlayer && difficultyParams(cfg.difficulty).aiAttacksPlayer,
+            difficulty: cfg.difficulty,
           });
           if (decision) {
             const from = L.nodes.find((n) => n.id === decision.fromId);
             const to = L.nodes.find((n) => n.id === decision.toId);
             if (!from || !to) continue;
             // 第六輪：AI 行軍也帶多位武將（前 2 名），抵達後同一場戰鬥一起上
-            const aiGens = pickBestAiGenerals(L.generals, aiFaction, 2);
+            const aiGens = pickBestAiGenerals(L.generals, aiFaction, difficultyParams(cfg.difficulty).aiGeneralsPerAttack);
             const unitId = pickAiUnitId(from);
             const targetGarrison = garrisonTotal(to);
-            const troops = Math.max(15000, Math.min(35000, Math.round(targetGarrison * 1.1) + 5000));
+            const troops = Math.round(Math.max(15000, Math.min(35000, Math.round(targetGarrison * 1.1) + 5000)) * difficultyParams(cfg.difficulty).aiTroopMult);
             newMarches.push({
               id: `ai_m_${now}_${aiFaction}`,
               fromNodeId: from.id,
@@ -1410,7 +1496,7 @@ export function App() {
       setGenerals((prev) =>
         prev.map((g) =>
           g.owned && g.faction === playerFaction
-            ? { ...g, stamina: Math.min(g.maxStamina, g.stamina + 25) }
+            ? { ...g, stamina: Math.min(g.maxStamina, g.stamina + 25), loyalty: Math.min(100, g.loyalty + 5) }
             : g
         )
       );
@@ -1591,8 +1677,12 @@ export function App() {
       pushLog(`【出征】${selectedNode.name} 該兵種守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，實際出兵 ${formatTroopsWithUnit(troops)}。`);
     }
     const genNames = gens.map((g) => g.name).join('、');
-
+    // 第七輪糧道：距離越遠耗糧越多；糧不足士氣受影響（與劫糧道/圍城斷糧同一套糧食帳）
+    const supplyDistance = targetNode.owner === playerFaction ? Math.max(1, (findCityPath(nodes, selectedNode.id, targetNode.id)?.length ?? 2) - 1) : 1;
+    const supply = supplyStatus({ troops, distance: supplyDistance, food: playerEcon.food });
     if (!consumeAp(1)) return;
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], food: Math.max(0, prev[playerFaction].food - supply.foodCost) } }));
+    pushLog(`【糧道】${supply.desc}${supply.moralePenalty > 0 ? ` 全軍士氣 -${supply.moralePenalty}。` : ''}`);
 
     // 出兵當下從總兵力池扣除（結算時生還者歸隊，不再重複扣），同時扣出發城守軍
     setEconomies((prev) => ({
@@ -1674,6 +1764,8 @@ export function App() {
           startTimeMs: now,
           arriveTimeMs: now + sec * 1000,
           bypassPass: bypass,
+          distance: supplyDistance,
+          supplyCut: !supply.ok,
         },
       ]);
       // 第四輪：行軍廣播給同房玩家＋出征音效
@@ -1734,7 +1826,8 @@ export function App() {
           true,
           false,
           selectedNode.id,
-          sides
+          sides,
+          supply.moralePenalty
         );
       }
     }
@@ -1786,6 +1879,10 @@ export function App() {
       for (const c of ownedCities) {
         gIncome += c.taxGold;
         fIncome += Math.round(c.taxFood * foodMult);
+        // 第七輪城池建設收入：市場金、農田糧
+        const be = buildingEffects(c.buildings);
+        gIncome += be.goldPerTurn;
+        fIncome += be.foodPerTurn;
       }
       // 挾天子：玩家持有獻帝所在城時，回合收入乘 EMPEROR_HOLDER_BONUS.taxMult
       if (f === playerFaction && holdsEmperor) {
@@ -1835,6 +1932,43 @@ export function App() {
       );
     }
 
+    // 第七輪事件系統＋忠誠漂移/叛變（每4回合可能觸發事件）
+    const r7Event = rollRound7Event(nextTurn);
+    if (r7Event) {
+      setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: Math.max(0, prev[playerFaction].gold + r7Event.gold), food: Math.max(0, prev[playerFaction].food + r7Event.food), reputation: Math.max(0, Math.min(100, (prev[playerFaction].reputation ?? 70) + r7Event.reputation)) } }));
+      setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.max(0, Math.min(100, g.loyalty + r7Event.loyalty)) } : g));
+      if (r7Event.banditCity) {
+        const pc = nodes.filter((n) => n.owner === playerFaction);
+        const victim = pc[Math.floor(Math.random() * pc.length)];
+        if (victim) setNodes((prev) => prev.map((n) => n.id === victim.id ? { ...n, garrisonTroops: Object.fromEntries(Object.entries(n.garrisonTroops).map(([k, v]) => [k, Math.max(0, Math.round(v * 0.9))])) } : n));
+      }
+      if (r7Event.id === 'general_joins') {
+        const free = generals.find((g) => !g.owned && !g.capturedBy);
+        if (free) setGenerals((prev) => prev.map((g) => g.id === free.id ? { ...g, owned: true, faction: playerFaction, loyalty: 85, cityId: nodes.find((n) => n.owner === playerFaction)?.id || null } : g));
+      }
+      pushLog(`【事件】${r7Event.name}：${r7Event.desc}（金${r7Event.gold >= 0 ? '+' : ''}${r7Event.gold} 糧${r7Event.food >= 0 ? '+' : ''}${r7Event.food} 忠誠${r7Event.loyalty >= 0 ? '+' : ''}${r7Event.loyalty} 名聲${r7Event.reputation >= 0 ? '+' : ''}${r7Event.reputation}）`);
+    }
+    {
+      const rep = playerEcon.reputation ?? 70;
+      // 先用目前快照算好誰叛逃（setState updater 是非同步的，log 不能靠它回填）
+      const defectIds = new Set<string>();
+      const defectNames: string[] = [];
+      for (const g of generals) {
+        if (!g.owned || g.faction !== playerFaction || g.capturedBy) continue;
+        const loyalty = Math.max(0, Math.min(100, g.loyalty + loyaltyDrift({ loyalty: g.loyalty, reputation: rep })));
+        if (shouldDefect(loyalty)) { defectIds.add(g.id); defectNames.push(g.name); }
+      }
+      setGenerals((prev) => prev.map((g) => {
+        if (!g.owned || g.faction !== playerFaction || g.capturedBy) return g;
+        const loyalty = Math.max(0, Math.min(100, g.loyalty + loyaltyDrift({ loyalty: g.loyalty, reputation: rep })));
+        if (defectIds.has(g.id)) return { ...g, loyalty, owned: false, faction: 'qun' as const, cityId: null, transfer: null };
+        return { ...g, loyalty };
+      }));
+      if (defectNames.length) pushLog(`💔【叛變】${defectNames.join('、')} 忠誠崩潰，叛逃離開我軍！`);
+      const low = generals.filter((g) => g.owned && g.faction === playerFaction && g.loyalty < 40 && !defectIds.has(g.id));
+      if (low.length) pushLog(`⚠️【忠誠】${low.map((g) => `${g.name}(${g.loyalty})`).join('、')} 忠誠偏低，有叛逃風險！犒賞或提高名聲可挽回。`);
+    }
+
     // 3. Tick rest turns
     setGenerals((prev) =>
       prev.map((g) => ({
@@ -1866,7 +2000,8 @@ export function App() {
         generals,
         aiFaction: af,
         playerFaction,
-        allowAttackPlayer: !rel,
+        allowAttackPlayer: !rel && difficultyParams(config.difficulty).aiAttacksPlayer,
+        difficulty: config.difficulty,
       });
       if (!decision) {
         // 沒目標可打：增援自己最弱的城（守軍真的搬過去，不是只寫 log）
@@ -1913,8 +2048,9 @@ export function App() {
         // 兵力按目標守軍 scaling，最強武將領軍，不再固定 1800 民兵
         // 第六輪：AI 攻城也帶多位武將（前 2 名），圍攻面數按目標周邊同勢力友城算
         const targetGarrison = garrisonTotal(target);
-        const troops = Math.max(18000, Math.min(40000, Math.round(targetGarrison * 1.2) + 5000));
-        const aiGens = pickBestAiGenerals(generals, af, 2);
+        const troops = Math.round(Math.max(18000, Math.min(40000, Math.round(targetGarrison * 1.2) + 5000)) * difficultyParams(config.difficulty).aiTroopMult);
+        const aiGens = pickBestAiGenerals(generals, af, difficultyParams(config.difficulty).aiGeneralsPerAttack);
+        if (difficultyParams(config.difficulty).aiUsesSupplyCut && target.owner === playerFaction) { setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], food: Math.max(0, prev[playerFaction].food - 200) } })); pushLog(`【困難AI斷糧】${FACTION_META[af].name} 軍劫斷我方糧道，我方糧 -200！`); }
         const unitId = pickAiUnitId(from);
         pushLog(
           `【敵軍來襲】${FACTION_META[af].name} 軍進攻${target.owner === playerFaction ? '我方' : ''} ${target.name}！（${aiGens.map((g) => g.name).join('、')}，${formatTroopsWithUnit(troops)}，${decision.reason}）`
@@ -1927,7 +2063,12 @@ export function App() {
 
     // 5. Check Quick Mode Victory Conditions
     const playerCities = nodes.filter((n) => n.owner === playerFaction);
-    if (playerCities.length === 0) {
+    const scenarioDef = config.scenarioId ? SCENARIOS.find((s) => s.id === config.scenarioId) : undefined;
+    if (scenarioDef && scenarioDef.targetCityIds.every((id) => nodes.find((n) => n.id === id)?.owner === playerFaction)) {
+      setWinnerBanner(`勝利！【${scenarioDef.name}】劇本目標達成：${scenarioDef.objective}`);
+    } else if (scenarioDef && nextTurn > scenarioDef.turnLimit) {
+      setWinnerBanner(`敗北：【${scenarioDef.name}】超過 ${scenarioDef.turnLimit} 回合仍未達成劇本目標。`);
+    } else if (playerCities.length === 0) {
       setWinnerBanner('敗北：我方已失去所有城池。');
     } else if (
       config.quickVictory === 'unify' &&
@@ -1955,6 +2096,10 @@ export function App() {
   const handleRecruitTroops = (unitId: string, amount: number) => {
     const uDef = UNIT_MAP[unitId];
     if (!uDef) return;
+    // 第七輪缺口A：招募限定玩家城，選到別人的城直接擋下並提示（不扣金、不扣政令）
+    const block = recruitBlockReason(selectedNode, playerFaction);
+    if (block) { pushLog(`【招募】${block}`); playSound('error'); return; }
+    amount = amount + buildingEffects(selectedNode?.buildings).recruitBonusTroops;
     const cost = Math.round((amount / 1000) * uDef.costGold);
     if (playerEcon.gold < cost) return;
     if (!consumeAp(1)) return;
@@ -2071,6 +2216,102 @@ export function App() {
     );
   };
 
+
+  // ===== 第七輪 handlers =====
+  const reputation = playerEcon.reputation ?? 70;
+  const achievements = evaluateAchievements({
+    generalsOwned: ownedPlayerGenerals.length,
+    citiesOwned: nodes.filter((n) => n.owner === playerFaction).length,
+    totalCities: nodes.filter((n) => n.type === 'city').length,
+    duelsWon: ownedPlayerGenerals.reduce((a, g) => a + g.tasks.duelsWon, 0),
+    duelStreak,
+    siegesWon: ownedPlayerGenerals.reduce((a, g) => a + g.tasks.siegesWon, 0),
+    kills: playerEcon.kills,
+    encirclementWins,
+    surrenders: surrenderCount,
+  });
+  useEffect(() => { saveAchievements(achievements); }, [achievements.map((a) => a.progress).join(',')]);
+
+  const handleBuild = (buildingId: string) => {
+    if (!selectedNode) return;
+    const id = buildingId as keyof typeof selectedNode.buildings & string;
+    const check = canBuildBuilding(selectedNode, playerEcon, id as never, playerFaction);
+    if (!check.ok) { pushLog(`【建設】${check.reason}`); playSound('error'); return; }
+    const level = selectedNode.buildings?.[id as never] ?? 0;
+    const cost = buildingCost(id as never, level);
+    if (!consumeAp(1)) return;
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - cost.gold, food: prev[playerFaction].food - cost.food } }));
+    setNodes((prev) => prev.map((n) => {
+      if (n.id !== selectedNode.id) return n;
+      const buildings = { ...(n.buildings || {}), [id]: level + 1 };
+      const eff = buildingEffects(buildings);
+      const prevEff = buildingEffects(n.buildings);
+      return { ...n, buildings, maxWallHp: n.maxWallHp + (eff.wallHpBonus - prevEff.wallHpBonus), wallHp: n.wallHp + (eff.wallHpBonus - prevEff.wallHpBonus), maxGateHp: n.maxGateHp + (eff.gateHpBonus - prevEff.gateHpBonus), gateHp: n.gateHp + (eff.gateHpBonus - prevEff.gateHpBonus) };
+    }));
+    pushLog(`【建設】${selectedNode.name} ${BUILDINGS.find((b) => b.id === id)?.name} 升到 ${level + 1} 級（花 ${cost.gold} 金、${cost.food} 糧）。`);
+    playSound('coin');
+  };
+
+  const otherFactions = () => (Object.keys(FACTION_META) as FactionId[]).filter((f) => f !== 'neutral' && f !== playerFaction && nodes.some((n) => n.owner === f));
+  const handleTribute = () => {
+    const target = otherFactions()[0]; if (!target) return;
+    const cost = tributeCost(reputation);
+    if (playerEcon.gold < cost) { pushLog(`【進貢】金幣不足，需要 ${cost} 金。`); return; }
+    if (!consumeAp(1)) return;
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - cost, reputation: Math.min(100, reputation + 5) } }));
+    setRelations((prev) => [...prev.filter((r) => !(r.factionA === playerFaction && r.factionB === target)), { factionA: playerFaction, factionB: target, status: 'truce', untilTurn: turn + 3, untilMs: Date.now() + 180000 }]);
+    pushLog(`【進貢】向 ${FACTION_META[target].name} 進貢 ${cost} 金，名聲 +5，停戰 3 回合。`);
+  };
+  const handleMarriage = () => {
+    const target = otherFactions()[0]; if (!target) return;
+    if (!consumeAp(1)) return;
+    const eff = marriageAllianceEffect();
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: Math.min(100, reputation + eff.reputation) } }));
+    setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.min(100, g.loyalty + eff.loyalty) } : g));
+    setRelations((prev) => [...prev.filter((r) => !(r.factionA === playerFaction && r.factionB === target)), { factionA: playerFaction, factionB: target, status: 'ally', untilTurn: turn + eff.truceTurns, untilMs: Date.now() + 600000 }]);
+    pushLog(`【聯姻】與 ${FACTION_META[target].name} 聯姻結盟 ${eff.truceTurns} 回合，名聲 +${eff.reputation}，全軍忠誠 +${eff.loyalty}。`);
+  };
+  const handleBetray = () => {
+    const rel = relations.find((r) => (r.status === 'ally' || r.status === 'truce') && (r.factionA === playerFaction || r.factionB === playerFaction));
+    if (!rel) { pushLog('【背叛】目前沒有同盟／停戰對象可背叛。'); return; }
+    if (!consumeAp(1)) return;
+    const target = rel.factionA === playerFaction ? rel.factionB : rel.factionA;
+    setRelations((prev) => prev.filter((r) => r !== rel));
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: reputationAfterBetrayal(reputation) } }));
+    setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.max(0, g.loyalty - 5) } : g));
+    pushLog(`【背叛】撕毀與 ${FACTION_META[target].name} 的盟約！名聲大跌至 ${reputationAfterBetrayal(reputation)}，全軍忠誠 -5，盟友救援機率下降。`);
+  };
+  const handleRequestAllyHelp = () => {
+    const rel = relations.find((r) => r.status === 'ally' && (r.factionA === playerFaction || r.factionB === playerFaction));
+    if (!rel) { pushLog('【盟友救援】目前沒有同盟，先締結同盟或聯姻。'); return; }
+    if (!consumeAp(1)) return;
+    const ally = rel.factionA === playerFaction ? rel.factionB : rel.factionA;
+    const decision = allyHelpDecision({ allyFaction: ally, attackerFaction: otherFactions().find((f) => f !== ally) || 'neutral', reputation });
+    if (decision.helps) {
+      const weakest = nodes.filter((n) => n.owner === playerFaction).sort((a, b) => Object.values(a.garrisonTroops).reduce((x, y) => x + y, 0) - Object.values(b.garrisonTroops).reduce((x, y) => x + y, 0))[0];
+      if (weakest) setNodes((prev) => prev.map((n) => n.id === weakest.id ? { ...n, garrisonTroops: { ...n.garrisonTroops, t1_militia: (n.garrisonTroops.t1_militia || 0) + 10000 } } : n));
+      pushLog(`【盟友救援】${FACTION_META[ally].name} 派兵 1萬 增援 ${weakest?.name ?? '我方城池'}！${decision.reason}`);
+    } else {
+      pushLog(`【盟友救援】${FACTION_META[ally].name} 沒有派兵。${decision.reason}`);
+    }
+  };
+  const handleCloudUpload = async () => {
+    const data = buildSaveData({ config, nodes, generals, economies, turn, weather, marches, shopSlots, gachaPity, logs, relations });
+    const res = await uploadSaveToCloud('slot1', data);
+    pushLog(`【雲端存檔】${res.reason}`);
+    if (!res.ok) playSound('error');
+  };
+  const handleCloudDownload = async () => {
+    const res = await downloadSaveFromCloud('slot1');
+    if (res.ok && res.data) {
+      saveGame('slot1', res.data as never);
+      doLoadSave('slot1');
+    } else {
+      pushLog(`【雲端存檔】${res.reason}`);
+      playSound('error');
+    }
+  };
+
   const totalPoolTroops = Object.values(playerEcon.troopPool).reduce((s, v) => s + v, 0);
   const ownedCityCount = nodes.filter((n) => n.owner === playerFaction).length;
 
@@ -2147,6 +2388,9 @@ export function App() {
             }}
           >
             {soundOn ? '🔊 音效開' : '🔇 音效關'}
+          </button>
+          <button className="btn-secondary btn-sm" disabled={battleReports.length === 0} onClick={() => setReplaySteps(((battleReports[0]?.replaySteps as ReplayStep[]) || []))}>
+            ▶ 回放上一仗
           </button>
           <button className="btn-mini" onClick={() => setConfig(null)}>
             返回大廳
@@ -2227,6 +2471,9 @@ export function App() {
             </button>
             <button className={activeTab === 'diplomacy' ? 'active' : ''} onClick={() => setActiveTab('diplomacy')}>
               外交／謀略
+            </button>
+            <button className={activeTab === 'round7' ? 'active' : ''} onClick={() => setActiveTab('round7')}>
+              建設／成就
             </button>
           </div>
 
@@ -2508,8 +2755,10 @@ export function App() {
                   if (!pGen) return;
                   // 'release' 是 PrisonerDisposition 的釋放動作（無償放回原勢力）；'ransom' 是現有面板的贖金釋放，兩者都只清 capturedBy（被俘期間 faction 未變，故即回原勢力）
                   if (action === 'release') {
+                    const out = prisonerOutcome('release');
                     setGenerals((prev) => prev.map((g) => (g.id === gid ? { ...g, capturedBy: null } : g)));
-                    pushLog(`【釋放】釋放 ${pGen.name} 回原勢力。`);
+                    setEconomies((p) => ({ ...p, [playerFaction]: { ...p[playerFaction], reputation: Math.min(100, (p[playerFaction].reputation ?? 70) + out.reputation) } }));
+                    pushLog(`【釋放】釋放 ${pGen.name} 回原勢力。${out.desc}`);
                     return;
                   }
                   if (action === 'ransom') {
@@ -2528,13 +2777,17 @@ export function App() {
                           g.id === gid ? { ...g, capturedBy: null, owned: true, faction: playerFaction, loyalty: 80 } : g
                         )
                       );
-                      pushLog(`【招降成功】${pGen.name} 歸順我軍！`);
+                      const out = prisonerOutcome('recruit');
+                      setEconomies((p) => ({ ...p, [playerFaction]: { ...p[playerFaction], reputation: Math.min(100, (p[playerFaction].reputation ?? 70) + out.reputation) } }));
+                      pushLog(`【招降成功】${pGen.name} 歸順我軍！${out.desc}`);
                     } else {
                       pushLog(`【招降失敗】${pGen.name} 忠貞不屈（可先用離間降忠誠）。`);
                     }
                   } else if (action === 'execute') {
-                    setGenerals((prev) => prev.filter((g) => g.id !== gid));
-                    pushLog(`【斬首】處決 ${pGen.name}，敵方全軍士氣 -20！`);
+                    const out = prisonerOutcome('execute');
+                    setGenerals((prev) => prev.filter((g) => g.id !== gid).map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.max(0, g.loyalty + out.loyaltyAll) } : g));
+                    setEconomies((p) => ({ ...p, [playerFaction]: { ...p[playerFaction], reputation: Math.max(0, (p[playerFaction].reputation ?? 70) + out.reputation) } }));
+                    pushLog(`【斬首】處決 ${pGen.name}，敵方全軍士氣 -20！${out.desc}`);
                   } else {
                     pushLog(`【羈押】繼續關押 ${pGen.name}。`);
                   }
@@ -2741,6 +2994,31 @@ export function App() {
                 }}
               />
             )}
+            {activeTab === 'round7' && (
+              <Round7Panel
+                buildings={BUILDINGS.map((b) => {
+                  const level = selectedNode?.buildings?.[b.id] ?? 0;
+                  const cost = buildingCost(b.id, level);
+                  const check = selectedNode ? canBuildBuilding(selectedNode, playerEcon, b.id, playerFaction) : { ok: false, reason: '先選一座己方城' };
+                  return { id: b.id, name: `${b.name}（${selectedNode?.name ?? '未選城'}）`, desc: b.desc, level, maxLevel: b.maxLevel, costGold: cost.gold, costFood: cost.food, canBuild: check.ok, reason: check.reason };
+                })}
+                onBuild={handleBuild}
+                achievements={achievements}
+                reputation={reputation}
+                loyaltySummary={ownedPlayerGenerals.map((g) => ({ name: g.name, loyalty: g.loyalty }))}
+                supplyText={`目前糧食 ${playerEcon.food}；出征糧耗每1萬兵每格20糧，糧道被劫士氣-20。${config.scenarioObjective ? `劇本目標：${config.scenarioObjective}` : ''}`}
+                diplomacyText={`名聲 ${reputation}（進貢 ${tributeCost(reputation)} 金；背叛名聲-30；聯姻名聲+10）`}
+                onTribute={handleTribute}
+                onMarriage={handleMarriage}
+                onBetray={handleBetray}
+                onRequestAllyHelp={handleRequestAllyHelp}
+                cloudStatus={cloudStatusText()}
+                onCloudUpload={handleCloudUpload}
+                onCloudDownload={handleCloudDownload}
+                bgmOn={bgmOn}
+                onToggleBgm={() => { const next = !bgmOn; setBgmOn(next); setBgmEnabled(next); }}
+              />
+            )}
           </div>
         </aside>
       </div>
@@ -2749,7 +3027,7 @@ export function App() {
       {battle && (
         <BattleBoard
           battle={battle}
-          onUpdateBattle={setBattle}
+          onUpdateBattle={handleBattleUpdate}
           onFinishBattle={applyBattleResult}
         />
       )}
@@ -2817,6 +3095,7 @@ export function App() {
       )}
 
       {/* 第四輪：教學／存檔／戰績視窗 */}
+      {replaySteps && <ReplayViewer steps={replaySteps} onClose={() => setReplaySteps(null)} />}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
       {saveLoadMode && (
         <SaveLoadModal

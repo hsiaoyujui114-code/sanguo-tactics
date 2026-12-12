@@ -5,6 +5,8 @@ import React, { useState } from 'react';
 import { FACTION_META } from '../data/maps';
 import { formatTroops } from '../utils/format';
 import { exportReportsJson, type BattleReport, type CareerStats } from '../utils/stats';
+import { ReplayViewer } from './ReplayViewer';
+import type { ReplayStep } from '../utils/round7';
 
 interface Props {
   stats: CareerStats;
@@ -15,6 +17,7 @@ interface Props {
 
 export const StatsModal: React.FC<Props> = ({ stats, reports, onClear, onClose }) => {
   const [openReportId, setOpenReportId] = useState<string | null>(null);
+  const [replay, setReplay] = useState<ReplayStep[] | null>(null);
   const winRate = stats.gamesPlayed > 0 ? Math.round((stats.wins / stats.gamesPlayed) * 100) : 0;
   const download = () => {
     try {
@@ -92,6 +95,11 @@ export const StatsModal: React.FC<Props> = ({ stats, reports, onClear, onClose }
                 </div>
                 {open && (
                   <div className="sub-box" style={{ marginTop: 8 }}>
+                    {Array.isArray(r.replaySteps) && r.replaySteps.length > 0 && (
+                      <button className="btn-primary btn-sm" onClick={() => setReplay(r.replaySteps as ReplayStep[])}>
+                        ▶ 一步一步回放這場戰鬥（{r.replaySteps.length} 步）
+                      </button>
+                    )}
                     {r.logLines.length === 0 ? (
                       <div className="hint-text">這場沒有留下文字戰況。</div>
                     ) : (
@@ -108,6 +116,7 @@ export const StatsModal: React.FC<Props> = ({ stats, reports, onClear, onClose }
           })}
         </div>
       </div>
+      {replay && <ReplayViewer steps={replay} onClose={() => setReplay(null)} />}
     </div>
   );
 };

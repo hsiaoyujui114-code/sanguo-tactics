@@ -2,6 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { getGeneralDeed } from '../data/deeds';
 import { GeneralAvatar } from './GeneralAvatar';
 import { TutorialModal } from './TutorialModal';
+import { CustomEditor } from './CustomEditor';
+import { DIFFICULTIES, SCENARIOS } from '../data/round7';
+import { createMapNodes } from '../data/maps';
+import { loadCustomGeneral, loadCustomMap, saveCustomGeneral, saveCustomMap } from '../utils/round7';
+import { cloudStatusText } from '../utils/cloudSave';
 import { getFactionSeeds } from '../data/generals';
 import { STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
 import {
@@ -11,6 +16,8 @@ import {
   QuickMapPreset,
   QuickVictoryRule,
   RoomConfig,
+  Difficulty,
+  ScenarioId,
 } from '../types/game';
 
 interface LobbyProps {
@@ -57,6 +64,13 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [mapPreset, setMapPreset] = useState<QuickMapPreset>('standard_3k');
   const [fairLevel10, setFairLevel10] = useState<boolean>(false);
   const [quickVictory, setQuickVictory] = useState<QuickVictoryRule>('unify');
+  // 第七輪：AI 難度、歷史戰役、自創武將／地圖
+  const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [scenarioId, setScenarioId] = useState<ScenarioId | null>(null);
+  const [useCustomMap, setUseCustomMap] = useState(false);
+  const [useCustomGeneral, setUseCustomGeneral] = useState(false);
+  const [showCustomEditor, setShowCustomEditor] = useState(false);
+  const [customNotice, setCustomNotice] = useState('');
 
   // Battle Royale
   const [maxPlayers, setMaxPlayers] = useState<number>(6);
@@ -124,6 +138,10 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       fairLevel10,
       mapPreset: mode === 'battle_royale' ? 'full_13_provinces' : mapPreset,
       quickVictory,
+      difficulty,
+      scenarioId: mode === 'quick' ? scenarioId : null,
+      useCustomMap,
+      useCustomGeneral,
       brVictory,
       newbieProtection,
       bountyEnabled,
@@ -160,8 +178,11 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <button className="btn-ghost" onClick={() => setShowFutureNotice('quests')}>
             📋 任務清單（預留）
           </button>
-          <button className="btn-gold-outline" disabled title="Google 登入尚未開放，進度目前只保存在本機">
-            👤 Google 登入（尚未開放）
+          <button className="btn-ghost" onClick={() => setShowCustomEditor(true)}>
+            ✏️ 自創武將／地圖編輯器
+          </button>
+          <button className="btn-gold-outline" disabled title={cloudStatusText()}>
+            👤 Google 雲端存檔（{cloudStatusText()}）
           </button>
         </div>
       </div>
@@ -173,7 +194,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             <div className="hero-seal">戰棋</div>
             <h1 className="hero-title">三國戰棋</h1>
             <p className="hero-tagline">
-              零劇情・純沙盤策略・92 位三國名將任選 5 大將・36 種演義奇謀攻伐
+              零劇情・純沙盤策略・92 位三國名將任選 5 大將・{STRATAGEMS.length} 種演義奇謀攻伐
             </p>
             <div className="hero-badges">
               <span>🗺 十三州據點連線圖</span>
@@ -460,6 +481,56 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
               </div>
             </div>
 
+            <div className="setup-section">
+              <div className="section-heading">四、第七輪加碼設定</div>
+              <div className="lobby-grid">
+                <div className="form-group">
+                  <label>AI 難度</label>
+                  <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>
+                    {DIFFICULTIES.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}｜{d.desc}</option>
+                    ))}
+                  </select>
+                </div>
+                {mode === 'quick' && (
+                  <div className="form-group">
+                    <label>歷史戰役（選了直接用劇本開局）</label>
+                    <select
+                      value={scenarioId ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value as ScenarioId | '';
+                        setScenarioId(v || null);
+                        const sc = SCENARIOS.find((x) => x.id === v);
+                        if (sc) setMapPreset(sc.mapPreset);
+                      }}
+                    >
+                      <option value="">不用劇本（一般開局）</option>
+                      {SCENARIOS.map((sc) => (
+                        <option key={sc.id} value={sc.id}>{sc.name}（{sc.year}）｜{sc.objective}</option>
+                      ))}
+                    </select>
+                    {scenarioId && (
+                      <div className="hint-text">{SCENARIOS.find((x) => x.id === scenarioId)?.desc}</div>
+                    )}
+                  </div>
+                )}
+                <div className="form-group checkbox-row">
+                  <label>
+                    <input type="checkbox" checked={useCustomGeneral} onChange={(e) => setUseCustomGeneral(e.target.checked)} />
+                    加入自創武將{loadCustomGeneral() ? `（${loadCustomGeneral()?.name}）` : '（尚未建立，先點上方編輯器）'}
+                  </label>
+                  <label>
+                    <input type="checkbox" checked={useCustomMap} onChange={(e) => setUseCustomMap(e.target.checked)} />
+                    使用自創地圖{loadCustomMap() ? `（${loadCustomMap()?.name}）` : '（尚未建立，先點上方編輯器）'}
+                  </label>
+                  <button className="btn-secondary btn-sm" onClick={() => setShowCustomEditor(true)}>
+                    ✏️ 開啟自創武將／地圖編輯器
+                  </button>
+                  {customNotice && <div className="hint-text">{customNotice}</div>}
+                </div>
+              </div>
+            </div>
+
             <button
               className="btn-imperial btn-launch"
               disabled={selectedGeneralIds.length === 0}
@@ -471,6 +542,14 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
         </div>
       )}
 
+      {showCustomEditor && (
+        <CustomEditor
+          nodes={createMapNodes(mapPreset, false, playerFaction).map((n) => ({ id: n.id, name: n.name, owner: n.owner }))}
+          onSaveGeneral={(input) => { saveCustomGeneral(input); setUseCustomGeneral(true); setCustomNotice(`已儲存自創武將 ${input.name}，開局會加入。`); }}
+          onSaveMap={(input) => { saveCustomMap(input); setUseCustomMap(true); setCustomNotice(`已儲存自創地圖 ${input.name}，開局會套用城池歸屬。`); }}
+          onClose={() => setShowCustomEditor(false)}
+        />
+      )}
       {/* 第四輪：新手教學 */}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
 
