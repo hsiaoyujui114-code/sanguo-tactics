@@ -78,7 +78,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [brVictory, setBrVictory] = useState<BrVictoryRule>('hold_capital_5m');
   const [newbieProtection, setNewbieProtection] = useState<boolean>(true);
   const [bountyEnabled, setBountyEnabled] = useState<boolean>(true);
-  const [wsUrl, setWsUrl] = useState<string>('ws://localhost:8787');
+  // 預設留空＝本機 AI 房間（標籤寫「留空即開 AI 房間」）。
+  // 原本預填 ws://localhost:8787，每局開局都去連不存在的伺服器並跳斷線重連 log。
+  const [wsUrl, setWsUrl] = useState<string>('');
 
   // Modals on welcome/setup
   const [showStratagemCodex, setShowStratagemCodex] = useState(false);
@@ -194,7 +196,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             <div className="hero-seal">戰棋</div>
             <h1 className="hero-title">三國戰棋</h1>
             <p className="hero-tagline">
-              零劇情・純沙盤策略・92 位三國名將任選 5 大將・{STRATAGEMS.length} 種演義奇謀攻伐
+              零劇情・純沙盤策略・92 位三國名將任選 5 大將（含南蠻 5 將，大亂鬥可選）・{STRATAGEMS.length} 種演義奇謀攻伐
             </p>
             <div className="hero-badges">
               <span>🗺 十三州據點連線圖</span>
@@ -251,7 +253,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
             {/* 1. Faction Selector */}
             <div className="setup-section">
-              <div className="section-heading">一、選擇勢力（共 92 位三國名將）</div>
+              <div className="section-heading">
+                一、選擇勢力（{mode === 'battle_royale' ? '共 92 位三國名將' : '四勢力共 87 將，南蠻 5 將只在大亂鬥可選，總共 92 位'}）
+              </div>
               <div className="faction-cards">
                 {/* 快速遊戲維持魏蜀吳群；南蠻只在大亂鬥選角出現 */}
                 {(mode === 'battle_royale'
