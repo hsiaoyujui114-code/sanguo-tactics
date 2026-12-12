@@ -117,28 +117,32 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   onUpdateBattle,
   onFinishBattle,
 }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    battle.selectedUnitId || battle.units.find((u) => u.side === battle.activeSide && u.troops > 0)?.id || null
-  );
+  // 第八輪：玩家方——攻方由 AI 操作時玩家是守方，反之玩家是攻方。
+  // 所有選取／下令都必須同時符合「玩家方＋行動方」，敵軍不可選、不可下令。
+  const playerSide: 'attacker' | 'defender' = battle.isAutoAttacker ? 'defender' : 'attacker';
+  const isPlayerTurn = battle.activeSide === playerSide;
+  const pickPlayerUnit = (b: BattleState) =>
+    b.units.find((u) => u.id === b.selectedUnitId && u.side === playerSide && u.troops > 0)?.id ||
+    b.units.find((u) => u.side === playerSide && u.troops > 0)?.id ||
+    null;
+  const [selectedId, setSelectedId] = useState<string | null>(() => pickPlayerUnit(battle));
   const [castingStratagemId, setCastingStratagemId] = useState<string | null>(null);
   // 操作提示：點到射程外／行動已用完／計謀目標無效時顯示原因，不再靜默無反應
   const [hint, setHint] = useState<string | null>(null);
 
   // 新戰鬥開始時重選部隊（舊 selectedId 可能指向上一場的部隊）
   useEffect(() => {
-    setSelectedId(
-      battle.selectedUnitId || battle.units.find((u) => u.side === battle.activeSide && u.troops > 0)?.id || null
-    );
+    setSelectedId(pickPlayerUnit(battle));
     setCastingStratagemId(null);
   }, [battle.id]);
 
   const selectedUnit = useMemo(
-    () => battle.units.find((u) => u.id === selectedId && u.troops > 0) || null,
+    () => battle.units.find((u) => u.id === selectedId && u.side === playerSide && u.troops > 0) || null,
     [battle.units, selectedId]
   );
 
   const reachable = useMemo(() => {
-    if (!selectedUnit || selectedUnit.moved || selectedUnit.side !== battle.activeSide) {
+    if (!selectedUnit || selectedUnit.moved || selectedUnit.side !== battle.activeSide || selectedUnit.side !== playerSide) {
       return new Set<string>();
     }
     return getReachableTiles(battle, selectedUnit);
@@ -149,8 +153,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     return getUnitAttackRange(selectedUnit, battle.terrain[selectedUnit.y][selectedUnit.x]);
   }, [battle.terrain, selectedUnit]);
 
-  // 伏兵只對所屬方（玩家方）可見，不依回合行動方
-  const playerSide = battle.isAutoAttacker ? 'defender' : 'attacker';
+  // 伏兵只對所屬方（玩家方）可見，不依回合行動方（playerSide 見元件開頭）
 
   const wallCol = battle.gridSize - 4;
   const canHitGate =
@@ -158,6 +161,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     battle.gateHp > 0 &&
     selectedUnit &&
     selectedUnit.side === 'attacker' &&
+    selectedUnit.side === playerSide &&
     selectedUnit.side === battle.activeSide &&
     !selectedUnit.acted &&
     Math.abs(wallCol - selectedUnit.x) >= attackRange.min &&
@@ -197,15 +201,22 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
       return;
     }
 
-    // Select own unit
-    if (occupant && occupant.side === battle.activeSide) {
+    // Select own unit（第八輪：只能選玩家方單位，點敵軍只會提示、不能操控敵軍）
+    if (occupant && occupant.side !== playerSide && !castingStratagemId) {
+      if (!selectedUnit || selectedUnit.acted || !isPlayerTurn) {
+        setHint(`那是敵軍 ${occupant.generalName}，不能下令給敵軍；請選我方部隊。`);
+        return;
+      }
+      // 我方單位已選且在射程判定走下方攻擊分支
+    }
+    if (occupant && occupant.side === playerSide) {
       setSelectedId(occupant.id);
       setHint(null);
       return;
     }
 
     // Attack enemy unit
-    if (occupant && selectedUnit && selectedUnit.side === battle.activeSide && occupant.side !== selectedUnit.side) {
+    if (occupant && selectedUnit && selectedUnit.side === playerSide && selectedUnit.side === battle.activeSide && occupant.side !== selectedUnit.side) {
       if (selectedUnit.acted) {
         setHint('本回合行動已用完，請按「結束本回合」。');
         return;
@@ -234,10 +245,10 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   };
 
   const handleCastStratagemClick = (stratId: string) => {
-    if (!selectedUnit || selectedUnit.acted || selectedUnit.side !== battle.activeSide) return;
+    if (!selectedUnit || selectedUnit.acted || selectedUnit.side !== playerSide || selectedUnit.side !== battle.activeSide) return;
     const sDef = STRATAGEM_MAP[stratId];
     if (!sDef) return;
-    if (sDef.range === 0 || sDef.range === 99) {
+    if (sDef.range === 0 || sDef.range === 99 || stratId === 'siege_starve' || stratId === 'tunnel') {
       onUpdateBattle(castBattleStratagem(battle, selectedUnit.id, stratId));
       setCastingStratagemId(null);
     } else {
@@ -252,7 +263,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   };
 
   const adjacentEnemy =
-    selectedUnit && !selectedUnit.acted && selectedUnit.side === battle.activeSide
+    selectedUnit && !selectedUnit.acted && selectedUnit.side === playerSide && selectedUnit.side === battle.activeSide
       ? battle.units.find(
           (u) =>
             u.side !== selectedUnit.side &&
@@ -282,8 +293,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   const wallState: 'intact' | 'damaged' | 'breached' =
     battle.isSiege && battle.gateHp <= 0 && battle.wallHp <= 0
       ? 'breached'
-      : battle.isSiege &&
-          (battle.gateHp < battle.maxGateHp * 0.5 || battle.wallHp < battle.maxWallHp * 0.5)
+      : battle.isSiege && (battle.gateHp < battle.maxGateHp || battle.wallHp < battle.maxWallHp)
         ? 'damaged'
         : 'intact';
   const wallStateName = wallState === 'breached' ? '已破' : wallState === 'damaged' ? '受損' : '完好';
@@ -293,6 +303,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     battle.isSiege &&
     selectedUnit !== null &&
     selectedUnit.side === 'defender' &&
+    selectedUnit.side === playerSide &&
     selectedUnit.side === battle.activeSide &&
     !selectedUnit.moved &&
     !selectedUnit.acted &&
@@ -350,9 +361,11 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 </button>
                 <button
                   className="btn-primary"
+                  disabled={!isPlayerTurn}
+                  title={isPlayerTurn ? undefined : '現在是敵軍回合，不能下令'}
                   onClick={() => onUpdateBattle(endBattleSideTurn(battle))}
                 >
-                  結束本回合
+                  {isPlayerTurn ? '結束本回合' : '敵軍回合中…'}
                 </button>
               </>
             )}
@@ -533,12 +546,15 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 </div>
                 <div className="stat-pills">
                   {(() => {
+                    // 第八輪：顯示基礎數值（與大地圖一致），有效值不同時標明加成／疲勞，不再看起來像兩組數值
                     const es = getEffectiveStats(selectedUnit, battle.units);
+                    const fmt = (label: string, base: number, eff: number) =>
+                      eff === base ? `${label} ${base}` : `${label} ${base}（有效 ${eff}）`;
                     return (
                       <>
-                        <span>武 {es.wu}</span>
-                        <span>統 {es.tong}</span>
-                        <span>智 {es.zhi}</span>
+                        <span>{fmt('武', selectedUnit.stats.wu, es.wu)}</span>
+                        <span>{fmt('統', selectedUnit.stats.tong, es.tong)}</span>
+                        <span>{fmt('智', selectedUnit.stats.zhi, es.zhi)}</span>
                       </>
                     );
                   })()}
@@ -566,6 +582,20 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                         出城迎擊（衝出城門）
                       </button>
                     )}
+                    {!canSally && playerSide === 'defender' && isPlayerTurn && battle.isSiege && (() => {
+                      const sallyUnit = battle.units.find(
+                        (u) => u.side === 'defender' && u.troops > 0 && !u.moved && !u.acted && u.x >= wallCol
+                      );
+                      return sallyUnit ? (
+                        <button
+                          className="btn-warning"
+                          onClick={() => { setSelectedId(sallyUnit.id); onUpdateBattle(sallyOutUnit(battle, sallyUnit.id)); }}
+                          title="守軍衝出城門迎戰城外敵軍"
+                        >
+                          出城迎擊（{sallyUnit.generalName} 衝出城門）
+                        </button>
+                      ) : null;
+                    })()}
                     {adjacentEnemy && (
                       <button
                         className="btn-danger"
@@ -593,7 +623,17 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                     計謀施放 {castingStratagemId ? '（請點選戰場上目標）' : ''}
                   </div>
                   <div className="btn-wrap">
-                    {selectedUnit.equippedStratagems
+                    {[
+                      ...selectedUnit.equippedStratagems,
+                      // 第八輪演義戰法入口：符合條件（智力門檻或專屬武將）就顯示按鈕，
+                      // 不再只有圖鑑有列、戰場找不到（圍城斷糧／掘地道／詐敗誘敵／叫陣／劫糧道／勸降）
+                      ...['siege_starve', 'tunnel', 'feigned_retreat', 'challenge', 'raid_supply', 'surrender'].filter(
+                        (id) =>
+                          !selectedUnit.equippedStratagems.includes(id) &&
+                          (STRATAGEM_MAP[id]?.signatureGenerals.includes(selectedUnit.generalId) ||
+                            selectedUnit.stats.zhi >= (STRATAGEM_MAP[id]?.zhiThreshold ?? 999))
+                      ),
+                    ]
                       .filter((id) => STRATAGEM_MAP[id]?.scope !== 'strategic')
                       .map((id) => {
                         const s = STRATAGEM_MAP[id];
@@ -601,7 +641,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                         return (
                           <button
                             key={id}
-                            disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || cd > 0}
+                            disabled={selectedUnit.acted || selectedUnit.side !== playerSide || selectedUnit.side !== battle.activeSide || cd > 0 || ((id === 'siege_starve' || id === 'tunnel') && !battle.isSiege)}
                             className={`btn-strat ${castingStratagemId === id ? 'active' : ''}`}
                             onClick={() => handleCastStratagemClick(id)}
                             title={`${s.effectDesc}｜專屬：${s.signatureDesc}`}
@@ -660,7 +700,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       return (
                         <button
                           key={fid}
-                          disabled={Boolean(locked) || selectedUnit.formationChanged || selectedUnit.side !== battle.activeSide || selectedUnit.formation === fid}
+                          disabled={Boolean(locked) || selectedUnit.formationChanged || selectedUnit.side !== playerSide || selectedUnit.side !== battle.activeSide || selectedUnit.formation === fid}
                           className={`btn-mini ${selectedUnit.formation === fid ? 'active' : ''}`}
                           onClick={() =>
                             onUpdateBattle(switchUnitFormation(battle, selectedUnit.id, fid))

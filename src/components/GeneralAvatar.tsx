@@ -1,7 +1,9 @@
-// 第五輪：武將頭像——本地 SVG 風格化頭像，不用外連圖片、不會斷、不用 emoji。
+// 第八輪：武將頭像——74 位用網路下載的歷史畫像（data URL 寫在 portraitImages.ts，來源授權見 SOURCES.md），
+// 18 位無圖或圖片載入失敗時顯示第五輪本地 SVG 風格化頭像備用，不會空白。
 // 每位武將都有：勢力底色＋按主屬性分的頭飾（武＝角盔／統＝帥冠／智＝文士帽／政＝官帽／魅＝髮簪）
 // ＋名字＋雜湊決定的鬍鬚／膚色深淺，92 位全部有頭像。尺寸固定（size px），不會亂跳。
-import React from 'react';
+import React, { useState } from 'react';
+import { hasPortrait, portraitUrl } from '../data/portraits';
 import type { FactionId, GeneralStats } from '../types/game';
 
 export const FACTION_AVATAR_COLORS: Record<string, { bg: string; bg2: string; accent: string }> = {
@@ -43,6 +45,31 @@ export const GeneralAvatar: React.FC<GeneralAvatarProps> = ({
   const crest = ['#fbbf24', '#e2b96f', '#f87171'][h % 3];
   const firstChar = name.slice(0, 1);
   const secondChar = name.slice(1, 2);
+  const [imgFailed, setImgFailed] = useState(false);
+  if (hasPortrait(generalId) && !imgFailed) {
+    return (
+      <img
+        className="gen-avatar gen-avatar-img"
+        src={portraitUrl(generalId)}
+        alt={title || name}
+        title={title || name}
+        width={size}
+        height={size}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+        style={{
+          flex: 'none',
+          width: size,
+          height: size,
+          objectFit: 'cover',
+          borderRadius: Math.max(4, Math.round(size * 0.16)),
+          border: `2px solid ${c.accent}`,
+          boxSizing: 'border-box',
+          background: c.bg2,
+        }}
+      />
+    );
+  }
 
   return (
     <svg

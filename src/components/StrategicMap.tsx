@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { FACTION_META } from '../data/maps';
 import { formatTroops } from '../utils/format';
+import { hasPortrait, portraitUrl } from '../data/portraits';
 import { FactionId, GameMode, General, MapNode, MarchOrder } from '../types/game';
 
 interface StrategicMapProps {
@@ -424,11 +425,14 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
               {/* 第五輪：城池指標——駐守大將＋兵力，一眼看到這座城有誰守、多少兵。
                   敵城要偵察過才看得到將領名字，沒偵察只顯示兵力未知。 */}
               {(() => {
+                // 第八輪：一將一地——指標只認 cityId 駐守，不再把防禦預案名單也算進來，
+                // 否則劇本把武將移到別城後，原城預案還會顯示他在兩座城（赤壁劉備同時在漢中／夷陵）。
                 const stationed = generals.filter(
-                  (g) =>
-                    !g.capturedBy &&
-                    (g.cityId === node.id || node.defensePreset.generalIds.includes(g.id))
+                  (g) => !g.capturedBy && !g.transfer && g.cityId === node.id
                 );
+                const portraitGen = scoutVisible(node)
+                  ? stationed.find((g) => hasPortrait(g.id))
+                  : undefined;
                 const names = [...new Set(stationed.map((g) => g.name))].slice(0, 2);
                 const label = scoutVisible(node)
                   ? `${names.length > 0 ? names.join('·') : '無大將'}｜${formatTroops(totalGarrison)}兵`
@@ -436,6 +440,30 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 const w = Math.max(64, label.length * 11 + 12);
                 return (
                   <g>
+                    {portraitGen && (
+                      <>
+                        <clipPath id={`portrait-clip-${node.id}`}>
+                          <circle cx={node.x + r + 2} cy={node.y - r + 2} r={11} />
+                        </clipPath>
+                        <image
+                          href={portraitUrl(portraitGen.id)}
+                          x={node.x + r - 9}
+                          y={node.y - r - 9}
+                          width={22}
+                          height={22}
+                          preserveAspectRatio="xMidYMid slice"
+                          clipPath={`url(#portrait-clip-${node.id})`}
+                        />
+                        <circle
+                          cx={node.x + r + 2}
+                          cy={node.y - r + 2}
+                          r={11}
+                          fill="none"
+                          stroke="#e2b96f"
+                          strokeWidth={1.5}
+                        />
+                      </>
+                    )}
                     <rect
                       x={node.x - w / 2}
                       y={node.y + r + 21}

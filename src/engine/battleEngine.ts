@@ -134,8 +134,8 @@ export function makeBattleUnit(
     maxStamina: m.general.maxStamina,
     morale: Math.min(100, 85 + moraleBonus),
     unitId: m.unitId,
-    troops: Math.max(1000, Math.round(m.troops)),
-    maxTroops: Math.max(1000, Math.round(m.troops)),
+    troops: Math.max(1, Math.round(m.troops)),
+    maxTroops: Math.max(1, Math.round(m.troops)),
     x,
     y,
     formation: m.formation || 'yulin',
@@ -279,7 +279,9 @@ export function createBattleState(params: {
     wallHp: isSiege ? params.node.wallHp : 0,
     maxWallHp: isSiege ? params.node.maxWallHp : 0,
     units,
-    selectedUnitId: units.find((u) => u.side === 'attacker')?.id || null,
+    // 第八輪：預選玩家方單位（玩家守城時預選守方，不再預選敵方攻城將）
+    selectedUnitId:
+      units.find((u) => u.side === (params.isAutoAttacker && !params.isAutoDefender ? 'defender' : 'attacker'))?.id || null,
     attackerFaction: params.attackerFaction,
     defenderFaction: params.defenderFaction,
     defenderAiPolicy: params.defensePreset?.aiPolicy || 'hold',
@@ -359,7 +361,10 @@ export function addBattleReinforcements(
 }
 
 function applyTroopDamage(unit: BattleUnit, dmg: number, logs: string[]): number {
-  const actual = Math.min(unit.troops, Math.max(0, Math.round(dmg)));
+  // 第八輪計謀傷害封頂：單次最多目標目前兵力 40%、絕對上限 6500，
+  // 水攻實測 11858 傷不再出現；殘兵 ≤1500 時允許收尾擊破。
+  const cap = Math.min(6500, Math.max(Math.round(unit.troops * 0.4), Math.min(unit.troops, 800)));
+  const actual = Math.min(unit.troops, cap, Math.max(0, Math.round(dmg)));
   unit.troops -= actual;
   if (unit.troops <= 0 && unit.equipment.horse === 'dilu' && !unit.status.diluUsed) {
     unit.troops = 1;
@@ -536,10 +541,15 @@ export function attackGateOrWall(prev: BattleState, unitId: string): BattleState
   unit.stamina = Math.max(0, unit.stamina - 3);
   unit.acted = true;
 
+  // 第八輪城門城牆連動：猛攻城門同時震傷城牆（25% 濺傷），
+  // 城門被打穿的溢出傷害繼續扣城牆；不再城門快破、城牆還滿血。
   if (state.gateHp > 0) {
+    const overflow = Math.max(0, dmg - state.gateHp);
     state.gateHp = Math.max(0, state.gateHp - dmg);
+    const wallSplash = Math.round(dmg * 0.25) + overflow;
+    state.wallHp = Math.max(0, state.wallHp - wallSplash);
     state.logs.push(
-      `【攻城】${unit.generalName} 猛攻城門造成 ${dmg} 傷害（城門剩餘 ${state.gateHp}）`
+      `【攻城】${unit.generalName} 猛攻城門造成 ${dmg} 傷害（城門剩餘 ${state.gateHp}/${state.maxGateHp}），城牆受震損 ${wallSplash}（城牆剩餘 ${state.wallHp}/${state.maxWallHp}）`
     );
     if (state.gateHp === 0) {
       state.logs.push(`【破門】${state.targetNodeName} 城門已破，攻方可直入城內！`);
@@ -547,7 +557,7 @@ export function attackGateOrWall(prev: BattleState, unitId: string): BattleState
   } else if (state.wallHp > 0) {
     state.wallHp = Math.max(0, state.wallHp - dmg);
     state.logs.push(
-      `【攻城】${unit.generalName} 轟擊城牆造成 ${dmg} 傷害（城牆剩餘 ${state.wallHp}）`
+      `【攻城】${unit.generalName} 轟擊城牆造成 ${dmg} 傷害（城牆剩餘 ${state.wallHp}/${state.maxWallHp}）`
     );
   }
   return state;
@@ -860,6 +870,37 @@ export function castBattleStratagem(
     caster.acted = true;
     caster.cooldowns[stratagemId] = sDef.cooldown;
     state.logs.push(`【反客為主】${caster.generalName} 收編 ${target.generalName} 殘部併入我軍！`);
+    return checkBattleFinished(state);
+  }
+
+  // 第八輪：圍城斷糧／掘地道是對城施放，不需點敵軍單位（舊版 range 99／3 卻要求點敵將，
+  // 玩家找不到施放入口）。在扣費檢查後直接生效，條件（攻城戰限定）已在下方 targeted 檢查同名邏輯，
+  // 這裡先擋野戰，再扣費生效。
+  if (stratagemId === 'siege_starve' || stratagemId === 'tunnel') {
+    if (!state.isSiege) {
+      state.logs.push(`【${sDef.name}】只有攻城戰才能施放，野戰沒有城可打！`);
+      return state;
+    }
+    caster.stamina -= cost;
+    caster.acted = true;
+    caster.cooldowns[stratagemId] = sDef.cooldown;
+    state.stratagemHitsByGeneral[caster.generalId] = (state.stratagemHitsByGeneral[caster.generalId] || 0) + 1;
+    if (stratagemId === 'siege_starve') {
+      const extraMorale = ['simayi', 'zhugeliang'].includes(caster.generalId) ? 8 : 0;
+      for (const u of state.units) {
+        if (u.side === caster.side || u.troops <= 0) continue;
+        u.stamina = Math.max(0, u.stamina - 20);
+        changeMorale(u, -(12 + extraMorale), state.units);
+      }
+      state.logs.push(`【圍城斷糧】${caster.generalName} 斷絕糧道！守軍全體體力 −20、士氣 −${12 + extraMorale}！`);
+    } else {
+      const gateDmg = Math.round(state.maxGateHp * 0.2);
+      const wallDmg = Math.round(state.maxWallHp * (['dengai', 'caoren'].includes(caster.generalId) ? 0.25 : 0.15));
+      state.gateHp = Math.max(0, state.gateHp - gateDmg);
+      state.wallHp = Math.max(0, state.wallHp - wallDmg);
+      state.logs.push(`【掘地道】${caster.generalName} 地道直通城下！城門 −${gateDmg}（剩 ${state.gateHp}）、城牆 −${wallDmg}（剩 ${state.wallHp}）${state.gateHp <= 0 ? '，城門已被炸開！' : ''}！`);
+    }
+    caster.status.kuroActive = false;
     return checkBattleFinished(state);
   }
 
@@ -1672,9 +1713,10 @@ export function trySallyOut(prev: BattleState): BattleState {
   const atkTotal = state.units.filter((u) => u.side === 'attacker' && u.troops > 0).reduce((s, u) => s + u.troops, 0);
   const defTotal = state.units.filter((u) => u.side === 'defender' && u.troops > 0).reduce((s, u) => s + u.troops, 0);
   const attackerNearWall = state.units.some(
-    (u) => u.side === 'attacker' && u.troops > 0 && u.x >= wallCol - 3
+    (u) => u.side === 'attacker' && u.troops > 0 && u.x >= wallCol - 4
   );
-  if (!attackerNearWall || defTotal < atkTotal * 0.7) return prev;
+  // 第八輪放寬出城迎擊：守軍兵力達攻方五成、攻方逼近城牆 4 格內就出城（舊門檻七成太嚴，實測從未觸發）
+  if (!attackerNearWall || defTotal < atkTotal * 0.5) return prev;
   const candidates = state.units
     .filter((u) => u.side === 'defender' && u.troops > 0 && !u.moved && !u.acted && u.x >= wallCol)
     .sort((a, b) => b.troops - a.troops)

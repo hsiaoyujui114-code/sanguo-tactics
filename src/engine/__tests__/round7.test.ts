@@ -226,7 +226,7 @@ describe('外交', () => {
     expect(tributeCost(50)).toBeGreaterThan(tributeCost(0));
     expect(reputationAfterBetrayal(80)).toBe(50);
     expect(reputationAfterBetrayal(10)).toBe(0);
-    expect(marriageAllianceEffect()).toEqual({ reputation: 10, loyalty: 5, truceTurns: 10 });
+    expect(marriageAllianceEffect()).toEqual({ reputation: 10, loyalty: 5, truceTurns: 10, goldCost: 300 }); // 第八輪聯姻聘禮 300 金
   });
 
   it('盟友救援：名聲高易來援、進攻者是盟友自己不援', () => {

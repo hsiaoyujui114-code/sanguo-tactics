@@ -19,7 +19,7 @@ import { isBgmEnabled, isSoundEnabled, playSound, setBgmEnabled, setSoundEnabled
 import { BUILDINGS, SCENARIOS } from './data/round7';
 import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
-import { listBattleReports, loadStats, recordBattleReport, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
+import { listBattleReports, loadStats, recordBattleReport, recordBattleResult, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
 import {
   applyLevelUp,
@@ -31,7 +31,7 @@ import {
 import { createMapNodes, FACTION_META } from './data/maps';
 import { canLearnStratagem, getMaxStratagemSlots } from './data/stratagems';
 import { UNIT_MAP } from './data/units';
-import { addBattleReinforcements, BattleArmyMember, createBattleState, resolveFullAutoBattle } from './engine/battleEngine';
+import { addBattleReinforcements, BattleArmyMember, createBattleState, resolveFullAutoBattle, runAiBattleTurn } from './engine/battleEngine';
 import {
   BattleState,
   DefensePreset,
@@ -389,12 +389,14 @@ export function App() {
     }));
     let finalEcon = initEcon;
     let scenarioObjective = '';
+    let scenarioTargetCityIds: string[] | undefined;
     if (cfg.scenarioId) {
       const applied = applyScenario(finalNodes, finalGens, finalEcon, cfg.scenarioId, cfg.playerFaction);
       finalNodes = applied.nodes;
       finalGens = applied.generals;
       finalEcon = applied.economies as typeof initEcon;
       scenarioObjective = applied.objective;
+      scenarioTargetCityIds = applied.targetCityIds;
     }
     if (cfg.useCustomMap) {
       const cm = loadCustomMap();
@@ -410,12 +412,24 @@ export function App() {
       }
     }
     const finalPlayerCity = finalNodes.find((n) => n.owner === cfg.playerFaction) || playerCity;
-    setConfig({ ...cfg, scenarioObjective: scenarioObjective || cfg.scenarioObjective });
+    // 第八輪：防禦預案按實際駐守重建（劇本移將後預案不再指向別城的武將）
+    if (finalPlayerCity) {
+      const stationedIds = finalGens
+        .filter((g) => g.owned && g.faction === cfg.playerFaction && g.cityId === finalPlayerCity.id)
+        .slice(0, 2)
+        .map((g) => g.id);
+      finalNodes = finalNodes.map((n) =>
+        n.id === finalPlayerCity.id
+          ? { ...n, defensePreset: { ...n.defensePreset, generalIds: stationedIds } }
+          : n
+      );
+    }
+    setConfig({ ...cfg, scenarioObjective: scenarioObjective || cfg.scenarioObjective, scenarioTargetCityIds });
     setNodes(finalNodes);
     setGenerals(finalGens);
     setEconomies(finalEcon);
     setSelectedNodeId(finalPlayerCity?.id || initNodes[0].id);
-    setMarchGenIds(starterGens[0] ? [starterGens[0].id] : []);
+    setMarchGenIds(finalGens.filter((g) => g.owned && g.faction === cfg.playerFaction && g.cityId === finalPlayerCity?.id).slice(0, 1).map((g) => g.id));
     setTurn(1);
     setWeather('sunny');
     setActiveEvent(null);
@@ -664,67 +678,64 @@ export function App() {
     encirclementSides?: number, // 第六輪：圍攻面數（不傳 = 單面）
     supplyMoralePenalty = 0 // 第七輪糧道：糧不足／斷糧時攻方士氣懲罰（真扣士氣，不只寫 log）
   ) => {
-    const attackers: BattleArmyMember[] = atkGenIds
+    // 第八輪兵力精確分配：總量不膨脹（舊版每隊至少 2000／5000，5 將分 6000 會變 10000）
+    const splitTroops = (total: number, count: number): number[] => {
+      if (count <= 0) return [];
+      const base = Math.floor(total / count);
+      const rem = total - base * count;
+      return Array.from({ length: count }, (_, i) => base + (i < rem ? 1 : 0));
+    };
+    const atkGens = atkGenIds
       .map((gid) => generals.find((g) => g.id === gid))
-      .filter((g): g is General => Boolean(g))
-      .map((g, idx, arr) => ({
-        general: g,
-        unitId: atkUnitId,
-        troops: Math.max(2000, Math.round(atkTroops / arr.length)),
-        formation: atkFormation,
-      }));
+      .filter((g): g is General => Boolean(g));
+    const atkSplit = splitTroops(Math.max(0, atkTroops), Math.max(1, atkGens.length));
+    const attackers: BattleArmyMember[] =
+      atkGens.length > 0
+        ? atkGens.map((g, idx) => ({
+            general: g,
+            unitId: atkUnitId,
+            troops: Math.max(1, atkSplit[idx]),
+            formation: atkFormation,
+          }))
+        : [{ general: makeMilitiaGeneral(), unitId: atkUnitId, troops: Math.max(1, atkTroops), formation: atkFormation }];
 
-    if (attackers.length === 0) {
-      attackers.push({
-        general: makeMilitiaGeneral(),
-        unitId: atkUnitId,
-        troops: Math.max(5000, atkTroops),
-        formation: atkFormation,
-      });
-    }
-
-    // Build defenders from preset (if player city) or garrison
+    // 第八輪守城一致性：守方武將＝實際駐守該城的武將（cityId 相符、未行軍、未被俘，最多 5 位），
+    // 兵力＝城池守軍總量精確分配，總量不超過城兵；無駐將時只有守城民兵隊帶城兵出戰，
+    // 不再從總池抽兵、也不再把別城武將瞬移來守（實測襄陽 5 將 0.43萬卻只出 2 隊合計 1萬）。
     const defPreset = targetNode.defensePreset;
-    let defenders: BattleArmyMember[] = [];
-    if (targetNode.owner === playerFaction && defPreset.generalIds.length > 0) {
-      // Auto-switch if first general stamina < 30%
-      const ordered = [...defPreset.generalIds].sort((a, b) => {
-        const ga = generals.find((x) => x.id === a);
-        const gb = generals.find((x) => x.id === b);
-        const aLow = ga && ga.stamina < ga.maxStamina * 0.3 ? 1 : 0;
-        const bLow = gb && gb.stamina < gb.maxStamina * 0.3 ? 1 : 0;
-        return aLow - bLow;
-      });
-      const poolAvailable = Math.min(
-        defPreset.maxTroops,
-        Object.values(playerEcon.troopPool).reduce((s, v) => s + v, 0) || 10000
-      );
-      const chosenGens = ordered
-        .slice(0, 2)
-        .map((id) => generals.find((g) => g.id === id))
-        .filter((g): g is General => Boolean(g));
-      defenders = chosenGens.map((g) => ({
+    const garrisonEntries = Object.entries(targetNode.garrisonTroops).filter(([, c]) => c > 0);
+    const garrisonTotal = garrisonEntries.reduce((sum, [, c]) => sum + c, 0);
+    const stationedGens = generals
+      .filter(
+        (g) =>
+          g.faction === targetNode.owner &&
+          g.cityId === targetNode.id &&
+          !g.transfer &&
+          !g.capturedBy &&
+          g.owned
+      )
+      .sort((a, b) => b.stats.tong + b.stats.wu - (a.stats.tong + a.stats.wu))
+      .slice(0, 5);
+    const defTotal = Math.min(garrisonTotal, defPreset.maxTroops || garrisonTotal);
+    let defenders: BattleArmyMember[];
+    if (stationedGens.length > 0 && defTotal > 0) {
+      const split = splitTroops(defTotal, stationedGens.length);
+      defenders = stationedGens.map((g, idx) => ({
         general: g,
-        unitId: 't2_heavy_spear',
-        troops: Math.max(300, Math.round(poolAvailable / Math.max(1, chosenGens.length))),
-        formation: 'yulin',
+        // 兵種按城內守軍組成輪流分配，不再全隊變同一種
+        unitId: garrisonEntries[idx % garrisonEntries.length]?.[0] || 't1_militia',
+        troops: Math.max(1, split[idx]),
+        formation: 'yulin' as FormationId,
       }));
-    } else if (targetNode.owner !== 'neutral') {
-      const defTotal = Object.values(targetNode.garrisonTroops).reduce((s, v) => s + v, 0);
-      const aiDefGens = generals.filter((g) => g.faction === targetNode.owner && !g.capturedBy).slice(0, 2);
-      if (defTotal <= 0 && targetNode.owner === playerFaction) {
-        // Unprotected city penalty: only 500 T1 militia!
-        defenders = [{ general: makeMilitiaGeneral(), unitId: 't1_militia', troops: 5000 }];
-      } else {
-        defenders = (aiDefGens.length > 0 ? aiDefGens : [makeMilitiaGeneral()]).map((g, _, arr) => ({
-          general: g,
-          unitId: Object.keys(targetNode.garrisonTroops)[0] || 't1_militia',
-          troops: Math.max(5000, Math.round((defTotal || 15000) / arr.length)),
-        }));
-      }
     } else {
-      const neutralTotal = Object.values(targetNode.garrisonTroops).reduce((s, v) => s + v, 0) || 8000;
-      defenders = [{ general: makeMilitiaGeneral(), unitId: 't1_militia', troops: neutralTotal }];
+      defenders = [
+        {
+          general: makeMilitiaGeneral(),
+          unitId: garrisonEntries[0]?.[0] || 't1_militia',
+          troops: Math.max(1, defTotal),
+          formation: 'yulin' as FormationId,
+        },
+      ];
     }
 
     // #65：挾天子出征士氣 +5（EMPEROR_HOLDER_BONUS.moraleBonus）：開戰時持有天子的勢力全軍士氣 +5
@@ -769,6 +780,13 @@ export function App() {
       const resolved = resolveFullAutoBattle(bState);
       resolved.replaySteps = [replaySnapshot(bState, 0), replaySnapshot(resolved, 1)];
       applyBattleResult(resolved);
+    } else if (isAutoAtk && !isAutoDef) {
+      // 第八輪：玩家守城時，敵軍攻方第一回合由 AI 先打完再交給玩家，
+      // 不再停在敵軍回合讓玩家操控敵將（實測可幫孫策變陣）。
+      const afterAi = runAiBattleTurn(bState);
+      afterAi.replaySteps = [replaySnapshot(bState, 0), replaySnapshot(afterAi, 1)];
+      if (afterAi.finished) applyBattleResult(afterAi);
+      else setBattle(afterAi);
     } else {
       setBattle(bState);
     }
@@ -1039,6 +1057,16 @@ export function App() {
       if (finalBattle.surrenderedGeneralIds?.length) setSurrenderCount((v) => v + finalBattle.surrenderedGeneralIds.length);
       const duelWins = Object.entries(finalBattle.duelWinsByGeneral || {}).filter(([gid]) => latestRef.current.generals.find((g) => g.id === gid)?.faction === playerFaction).reduce((a, [, v]) => a + v, 0);
       setDuelStreak((v) => (duelWins > 0 ? v + duelWins : 0));
+      // 第八輪：戰績每場即時累計（舊版只在整局結束才記，打完攻城戰績全 0）
+      setCareerStats(
+        recordBattleResult({
+          won: playerWon,
+          draw: isDraw,
+          kills: finalBattle.attackerFaction === playerFaction ? summary.defenderLosses : summary.attackerLosses,
+          siegeWon: playerWon && finalBattle.attackerFaction === playerFaction && finalBattle.isSiege,
+          duelsWon: duelWins,
+        })
+      );
     }
 
     // 戰後若玩家失去所有城池，立即判敗（不只在回合結束時檢查）
@@ -1121,8 +1149,8 @@ export function App() {
             if (n.owner !== 'neutral' && next[n.owner]) {
               const emperorMult =
                 n.owner === L.playerFaction && emperorHeld ? EMPEROR_HOLDER_BONUS.taxMult : 1;
-              next[n.owner].gold += Math.round(n.taxGold * 0.4 * emperorMult);
-              next[n.owner].food += Math.round(n.taxFood * 0.4 * foodMult);
+              next[n.owner].gold += Math.round(n.taxGold * 0.025 * emperorMult); // 第八輪：大亂鬥產出 0.4→0.025（舊版保護期金糧 1000→8600、每分鐘 +2400；新版大城約 +13/5秒、+156/分鐘，保護期約 +468）
+              next[n.owner].food += Math.round(n.taxFood * 0.025 * foodMult);
             }
           }
           return next;
@@ -1140,7 +1168,7 @@ export function App() {
             ...prev,
             [L.playerFaction]: {
               ...prev[L.playerFaction],
-              gold: prev[L.playerFaction].gold + DIPLOMACY_EFFECTS.ally.tradeBonus,
+              gold: prev[L.playerFaction].gold + Math.round(DIPLOMACY_EFFECTS.ally.tradeBonus / 10), // 第八輪同盟貿易每5秒 +10（舊版 +100/5秒同樣膨脹）
             },
           }));
         }
@@ -1567,6 +1595,8 @@ export function App() {
       return;
     }
     if (config.mode === 'quick' && !consumeAp(1)) return;
+    // 第八輪：調動中的武將自動取消出征勾選，不再鎖死勾選框擋整隊
+    setMarchGenIds((prev) => prev.filter((id) => id !== gen.id));
     const fromName = nodes.find((n) => n.id === gen.cityId)?.name ?? '';
     const destName = nodes.find((n) => n.id === destCityId)?.name ?? '';
     const pathNames = path.map((id) => nodes.find((n) => n.id === id)?.name || id).join('→');
@@ -1671,34 +1701,60 @@ export function App() {
     const selectedGens = marchGenIds
       .map((id) => ownedPlayerGenerals.find((g) => g.id === id))
       .filter((g): g is General => Boolean(g));
-    const gens = selectedGens.length > 0 ? selectedGens : ownedPlayerGenerals.slice(0, 1);
-    if (gens.length === 0) {
-      pushLog('沒有可用武將出征！');
-      return;
-    }
-    for (const g of gens) {
-      const blockReason = generalMarchBlockReason(g, selectedNode.id, nodes, turn, nowMs, config.mode);
-      if (blockReason) {
-        pushLog(`【出征】${g.name}：${blockReason}`);
-        return;
+    // 第八輪：行軍中／不在此城的武將自動剔除並取消勾選，不擋其他武將出征
+    // （舊版一人行軍中整隊被擋，勾選框還停用無法取消，抵達後仍鎖）。
+    const blockedGens = selectedGens.filter(
+      (g) => generalMarchBlockReason(g, selectedNode.id, nodes, turn, nowMs, config.mode) !== null
+    );
+    if (blockedGens.length > 0) {
+      setMarchGenIds((prev) => prev.filter((id) => !blockedGens.some((g) => g.id === id)));
+      for (const g of blockedGens) {
+        pushLog(`【出征】${g.name}：${generalMarchBlockReason(g, selectedNode.id, nodes, turn, nowMs, config.mode)}，已自動取消勾選，其餘武將照常出征。`);
       }
     }
-    const available = playerEcon.troopPool[marchUnitId] || 0;
+    const availableGens = selectedGens.filter((g) => !blockedGens.includes(g));
+    const gens =
+      availableGens.length > 0
+        ? availableGens
+        : ownedPlayerGenerals.filter(
+            (g) => generalMarchBlockReason(g, selectedNode.id, nodes, turn, nowMs, config.mode) === null
+          ).slice(0, 1);
+    if (gens.length === 0) {
+      pushLog('沒有可用武將出征！（勾選的武將都在行軍中或不在此城）');
+      return;
+    }
+    // 第八輪：出征兵種以出發城實際守軍為準，選的兵種城內沒有就改用城內最多的兵種並提示，
+    // 不再畫面選短弓兵、戰場變輕步兵（select 顯示與 state 不一致）。
+    const effUnitId =
+      (selectedNode.garrisonTroops[marchUnitId] || 0) > 0
+        ? marchUnitId
+        : Object.entries(selectedNode.garrisonTroops).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1])[0]?.[0] || marchUnitId;
+    if (effUnitId !== marchUnitId) {
+      pushLog(`【出征】${selectedNode.name} 城內沒有${UNIT_MAP[marchUnitId]?.name ?? marchUnitId}，改派城內${UNIT_MAP[effUnitId]?.name ?? effUnitId}出征。`);
+      setMarchUnitId(effUnitId);
+    }
+    const available = playerEcon.troopPool[effUnitId] || 0;
     // 出征兵力同時受總兵池與出發城守軍限制：部隊是從該城實際開出去的，
     // 不能只扣總池、讓出發城守軍永遠不變（實測漢中恆 2300 就是這個缺口）
-    const garrisonAvailable = selectedNode.garrisonTroops[marchUnitId] || 0;
+    const garrisonAvailable = selectedNode.garrisonTroops[effUnitId] || 0;
     const totalCap = gens.reduce((s, g) => s + getCommandCap(g), 0);
     const troops = Math.min(available, garrisonAvailable, marchTroops, totalCap);
     if (troops < 2000) {
       pushLog(
         garrisonAvailable < 2000
-          ? `${selectedNode.name} 城內 ${UNIT_MAP[marchUnitId]?.name} 守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，不足出兵（請先調兵或徵兵入城）。`
-          : `總兵力池中 ${UNIT_MAP[marchUnitId]?.name} 兵力不足（目前 ${formatTroopsWithUnit(available)}）。請先徵兵！`
+          ? `${selectedNode.name} 城內 ${UNIT_MAP[effUnitId]?.name} 守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，不足出兵（請先調兵或徵兵入城）。`
+          : `總兵力池中 ${UNIT_MAP[effUnitId]?.name} 兵力不足（目前 ${formatTroopsWithUnit(available)}）。請先徵兵！`
       );
       return;
     }
-    if (garrisonAvailable < Math.min(marchTroops, totalCap)) {
-      pushLog(`【出征】${selectedNode.name} 該兵種守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}，實際出兵 ${formatTroopsWithUnit(troops)}。`);
+    if (troops < marchTroops) {
+      const reasons: string[] = [];
+      if (garrisonAvailable < marchTroops) reasons.push(`城內${UNIT_MAP[effUnitId]?.name}守軍僅 ${formatTroopsWithUnit(garrisonAvailable)}`);
+      if (available < marchTroops) reasons.push(`總兵池僅 ${formatTroopsWithUnit(available)}`);
+      if (totalCap < marchTroops) reasons.push(`武將統兵上限合計 ${formatTroopsWithUnit(totalCap)}`);
+      pushLog(`【出征】原定出兵 ${formatTroopsWithUnit(marchTroops)}${UNIT_MAP[effUnitId]?.name}，因${reasons.join('、')}，實際出兵 ${formatTroopsWithUnit(troops)}。`);
+    } else {
+      pushLog(`【出征】派 ${formatTroopsWithUnit(troops)}${UNIT_MAP[effUnitId]?.name} 出征。`);
     }
     const genNames = gens.map((g) => g.name).join('、');
     // 第七輪糧道：距離越遠耗糧越多；糧不足士氣受影響（與劫糧道/圍城斷糧同一套糧食帳）
@@ -1715,7 +1771,7 @@ export function App() {
         ...prev[playerFaction],
         troopPool: {
           ...prev[playerFaction].troopPool,
-          [marchUnitId]: Math.max(0, (prev[playerFaction].troopPool[marchUnitId] || 0) - troops),
+          [effUnitId]: Math.max(0, (prev[playerFaction].troopPool[effUnitId] || 0) - troops),
         },
       },
     }));
@@ -1726,7 +1782,7 @@ export function App() {
               ...n,
               garrisonTroops: {
                 ...n.garrisonTroops,
-                [marchUnitId]: Math.max(0, (n.garrisonTroops[marchUnitId] || 0) - troops),
+                [effUnitId]: Math.max(0, (n.garrisonTroops[effUnitId] || 0) - troops),
               },
             }
           : n
@@ -1746,8 +1802,10 @@ export function App() {
       prev.map((g) => (genIdSet.has(g.id) ? { ...g, stamina: Math.max(0, g.stamina - stamCost) } : g))
     );
 
+    // 出征後取消這批武將的勾選（行軍中不可再選，抵達後要重新勾）
+    setMarchGenIds((prev) => prev.filter((id) => !genIdSet.has(id)));
     if (config.mode === 'battle_royale') {
-      const uDef = UNIT_MAP[marchUnitId];
+      const uDef = UNIT_MAP[effUnitId];
       let sec = uDef.category === 'cavalry' ? 15 : uDef.category === 'siege' ? 35 : 20;
       if (marchFormation === 'changshe') sec = Math.round(sec * 0.7);
       if (bypassPass && gens.some((g) => g.id === 'dengai')) sec = Math.round(sec * 0.5);
@@ -1767,7 +1825,7 @@ export function App() {
                   toCityId: targetNode.id,
                   path: [selectedNode.id, targetNode.id],
                   arriveAtMs: now + sec * 1000,
-                  unitId: marchUnitId,
+                  unitId: effUnitId,
                   troops: perGenTroops,
                 },
               }
@@ -1782,7 +1840,7 @@ export function App() {
           toNodeId: targetNode.id,
           owner: playerFaction,
           generalIds: gens.map((g) => g.id),
-          unitId: marchUnitId,
+          unitId: effUnitId,
           troops,
           formation: marchFormation,
           startTimeMs: now,
@@ -1800,7 +1858,7 @@ export function App() {
         toNodeId: targetNode.id,
         owner: playerFaction,
         generalIds: gens.map((g) => g.id),
-        unitId: marchUnitId,
+        unitId: effUnitId,
         troops,
         formation: marchFormation,
         startTimeMs: now,
@@ -1826,7 +1884,7 @@ export function App() {
                     toCityId: targetNode.id,
                     path,
                     arriveTurn: turn + turns,
-                    unitId: marchUnitId,
+                    unitId: effUnitId,
                     troops: perGenTroops,
                   },
                 }
@@ -1844,7 +1902,7 @@ export function App() {
           targetNode,
           playerFaction,
           gens.map((g) => g.id),
-          marchUnitId,
+          effUnitId,
           troops,
           marchFormation,
           true,
@@ -2011,6 +2069,9 @@ export function App() {
     const aiFactions = Array.from(
       new Set(nodes.map((n) => n.owner).filter((f): f is FactionId => f !== 'neutral' && f !== playerFaction))
     );
+    // 第八輪：一城一回合只歸一個勢力——AI 決策用工作副本，佔城立刻寫回副本，
+    // 下一個 AI 看到的已是新歸屬，不再同回合吳佔汝南又魏佔汝南、日誌與地圖矛盾。
+    let workingNodes = nodes.map((n) => ({ ...n, garrisonTroops: { ...n.garrisonTroops } }));
     for (const af of aiFactions) {
       // Check truce/ally with player
       const rel = relations.find(
@@ -2020,7 +2081,7 @@ export function App() {
           r.untilTurn >= nextTurn
       );
       const decision = chooseAiMarch({
-        nodes,
+        nodes: workingNodes,
         generals,
         aiFaction: af,
         playerFaction,
@@ -2029,9 +2090,9 @@ export function App() {
       });
       if (!decision) {
         // 沒目標可打：增援自己最弱的城（守軍真的搬過去，不是只寫 log）
-        const reinforce = chooseAiReinforce({ nodes, aiFaction: af });
+        const reinforce = chooseAiReinforce({ nodes: workingNodes, aiFaction: af });
         if (reinforce) {
-          const to = nodes.find((n) => n.id === reinforce.toId);
+          const to = workingNodes.find((n) => n.id === reinforce.toId);
           setNodes((prev) =>
             prev.map((n) => {
               if (n.id === reinforce.fromId) {
@@ -2055,16 +2116,24 @@ export function App() {
               return n;
             })
           );
+          workingNodes = workingNodes.map((n) => {
+            if (n.id === reinforce.fromId) return { ...n, garrisonTroops: { ...n.garrisonTroops, [reinforce.unitId]: Math.max(0, (n.garrisonTroops[reinforce.unitId] || 0) - reinforce.troops) } };
+            if (n.id === reinforce.toId) return { ...n, garrisonTroops: { ...n.garrisonTroops, [reinforce.unitId]: (n.garrisonTroops[reinforce.unitId] || 0) + reinforce.troops } };
+            return n;
+          });
           pushLog(`【AI 動向】${FACTION_META[af].name} 軍調兵 ${formatTroopsWithUnit(reinforce.troops)} 增援 ${to?.name ?? '己方城池'}。`);
         }
         continue;
       }
-      const target = nodes.find((n) => n.id === decision.toId);
-      const from = nodes.find((n) => n.id === decision.fromId);
+      const target = workingNodes.find((n) => n.id === decision.toId);
+      const from = workingNodes.find((n) => n.id === decision.fromId);
       if (!target || !from) continue;
       if (target.owner === 'neutral') {
+        workingNodes = workingNodes.map((n) =>
+          n.id === target.id ? { ...n, owner: af, garrisonTroops: { t1_militia: 12000 } } : n
+        );
         setNodes((prev) =>
-          prev.map((n) => (n.id === target.id ? { ...n, owner: af, garrisonTroops: { t1_militia: 12000 } } : n))
+          prev.map((n) => (n.id === target.id && n.owner === 'neutral' ? { ...n, owner: af, garrisonTroops: { t1_militia: 12000 } } : n))
         );
         pushLog(`【AI 動向】${FACTION_META[af].name} 軍佔領了中立據點 ${target.name}。`);
       } else {
@@ -2080,7 +2149,7 @@ export function App() {
           `【敵軍來襲】${FACTION_META[af].name} 軍進攻${target.owner === playerFaction ? '我方' : ''} ${target.name}！（${aiGens.map((g) => g.name).join('、')}，${formatTroopsWithUnit(troops)}，${decision.reason}）`
         );
         playSound('battle');
-        triggerBattle(target, af, aiGens.map((g) => g.id), unitId, troops, 'yulin', false, true, from.id, quickEncirclementSides(nodes, target.id, af, from.id));
+        triggerBattle(target, af, aiGens.map((g) => g.id), unitId, troops, 'yulin', target.owner !== playerFaction, true, from.id, quickEncirclementSides(workingNodes, target.id, af, from.id));
         if (target.owner === playerFaction) break; // 玩家被打就開戰了，本回合其他 AI 先等等
       }
     }
@@ -2088,7 +2157,7 @@ export function App() {
     // 5. Check Quick Mode Victory Conditions
     const playerCities = nodes.filter((n) => n.owner === playerFaction);
     const scenarioDef = config.scenarioId ? SCENARIOS.find((s) => s.id === config.scenarioId) : undefined;
-    if (scenarioDef && scenarioDef.targetCityIds.every((id) => nodes.find((n) => n.id === id)?.owner === playerFaction)) {
+    if (scenarioDef && (config.scenarioTargetCityIds ?? scenarioDef.targetCityIds).length > 0 && (config.scenarioTargetCityIds ?? scenarioDef.targetCityIds).every((id) => nodes.find((n) => n.id === id)?.owner === playerFaction)) {
       setWinnerBanner(`勝利！【${scenarioDef.name}】劇本目標達成：${scenarioDef.objective}`);
     } else if (scenarioDef && nextTurn > scenarioDef.turnLimit) {
       setWinnerBanner(`敗北：【${scenarioDef.name}】超過 ${scenarioDef.turnLimit} 回合仍未達成劇本目標。`);
@@ -2265,33 +2334,51 @@ export function App() {
   };
 
   const otherFactions = () => (Object.keys(FACTION_META) as FactionId[]).filter((f) => f !== 'neutral' && f !== playerFaction && nodes.some((n) => n.owner === f));
-  const handleTribute = () => {
-    const target = otherFactions()[0]; if (!target) return;
+  // 第八輪外交：先選勢力、顯示成本、確認後才執行（舊版自動向第一個勢力付錢、聯姻免費）。
+  const handleTribute = (target: FactionId) => {
+    if (!target || target === playerFaction || target === 'neutral') return;
     const cost = tributeCost(reputation);
-    if (playerEcon.gold < cost) { pushLog(`【進貢】金幣不足，需要 ${cost} 金。`); return; }
+    if (playerEcon.gold < cost) { pushLog(`【進貢】金幣不足，需要 ${cost} 金，目前 ${playerEcon.gold} 金。`); playSound('error'); return; }
     if (!consumeAp(1)) return;
     setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - cost, reputation: Math.min(100, reputation + 5) } }));
-    setRelations((prev) => [...prev.filter((r) => !(r.factionA === playerFaction && r.factionB === target)), { factionA: playerFaction, factionB: target, status: 'truce', untilTurn: turn + 3, untilMs: Date.now() + 180000 }]);
+    setRelations((prev) => [...prev.filter((r) => !((r.factionA === playerFaction && r.factionB === target) || (r.factionB === playerFaction && r.factionA === target))), { factionA: playerFaction, factionB: target, status: 'truce' as const, untilTurn: turn + 3, untilMs: Date.now() + 180000 }]);
     pushLog(`【進貢】向 ${FACTION_META[target].name} 進貢 ${cost} 金，名聲 +5，停戰 3 回合。`);
   };
-  const handleMarriage = () => {
-    const target = otherFactions()[0]; if (!target) return;
-    if (!consumeAp(1)) return;
+  const handleMarriage = (target: FactionId) => {
+    if (!target || target === playerFaction || target === 'neutral') return;
     const eff = marriageAllianceEffect();
-    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: Math.min(100, reputation + eff.reputation) } }));
+    if (playerEcon.gold < eff.goldCost) { pushLog(`【聯姻】聘禮不足，需要 ${eff.goldCost} 金，目前 ${playerEcon.gold} 金。`); playSound('error'); return; }
+    if (!consumeAp(1)) return;
+    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - eff.goldCost, reputation: Math.min(100, reputation + eff.reputation) } }));
     setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.min(100, g.loyalty + eff.loyalty) } : g));
-    setRelations((prev) => [...prev.filter((r) => !(r.factionA === playerFaction && r.factionB === target)), { factionA: playerFaction, factionB: target, status: 'ally', untilTurn: turn + eff.truceTurns, untilMs: Date.now() + 600000 }]);
-    pushLog(`【聯姻】與 ${FACTION_META[target].name} 聯姻結盟 ${eff.truceTurns} 回合，名聲 +${eff.reputation}，全軍忠誠 +${eff.loyalty}。`);
+    setRelations((prev) => [...prev.filter((r) => !((r.factionA === playerFaction && r.factionB === target) || (r.factionB === playerFaction && r.factionA === target))), { factionA: playerFaction, factionB: target, status: 'ally' as const, untilTurn: turn + eff.truceTurns, untilMs: Date.now() + 600000 }]);
+    pushLog(`【聯姻】與 ${FACTION_META[target].name} 聯姻結盟 ${eff.truceTurns} 回合（聘禮 ${eff.goldCost} 金），名聲 +${eff.reputation}，全軍忠誠 +${eff.loyalty}。`);
   };
   const handleBetray = () => {
-    const rel = relations.find((r) => (r.status === 'ally' || r.status === 'truce') && (r.factionA === playerFaction || r.factionB === playerFaction));
-    if (!rel) { pushLog('【背叛】目前沒有同盟／停戰對象可背叛。'); return; }
+    // 第八輪：只認生效中（未過期）的同盟／停戰，按勢力配對移除，真的斷盟＋扣名聲忠誠＋日誌
+    const rel = relations.find(
+      (r) =>
+        (r.status === 'ally' || r.status === 'truce') &&
+        (r.factionA === playerFaction || r.factionB === playerFaction) &&
+        (config?.mode === 'battle_royale' ? (r.untilMs ?? 0) > Date.now() : r.untilTurn >= turn)
+    );
+    if (!rel) { pushLog('【背叛】目前沒有生效中的同盟／停戰對象可背叛。'); playSound('error'); return; }
     if (!consumeAp(1)) return;
     const target = rel.factionA === playerFaction ? rel.factionB : rel.factionA;
-    setRelations((prev) => prev.filter((r) => r !== rel));
+    setRelations((prev) =>
+      prev.filter(
+        (r) =>
+          !(
+            ((r.factionA === playerFaction && r.factionB === target) ||
+              (r.factionB === playerFaction && r.factionA === target)) &&
+            (r.status === 'ally' || r.status === 'truce')
+          )
+      )
+    );
     setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: reputationAfterBetrayal(reputation) } }));
     setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.max(0, g.loyalty - 5) } : g));
-    pushLog(`【背叛】撕毀與 ${FACTION_META[target].name} 的盟約！名聲大跌至 ${reputationAfterBetrayal(reputation)}，全軍忠誠 -5，盟友救援機率下降。`);
+    pushLog(`【背叛】撕毀與 ${FACTION_META[target].name} 的${rel.status === 'ally' ? '同盟' : '停戰'}！名聲 -30（現 ${reputationAfterBetrayal(reputation)}），全軍忠誠 -5，雙方恢復敵對。`);
+    playSound('error');
   };
   const handleRequestAllyHelp = () => {
     const rel = relations.find((r) => r.status === 'ally' && (r.factionA === playerFaction || r.factionB === playerFaction));
@@ -2335,8 +2422,12 @@ export function App() {
           <strong className="brand">三國戰棋</strong>
           <span className={`badge f-${playerFaction}`}>{FACTION_META[playerFaction].name}軍</span>
           <span className="badge">房間 {config.roomCode}{wsConnected ? ' 🟢連線' : ''}</span>
-          {wsConnected && onlinePlayers.length > 0 && (
-            <span className="badge">在線 {onlinePlayers.length} 人</span>
+          {config.mode === 'battle_royale' && (
+            <span className="badge">
+              {wsConnected
+                ? `在線真人 ${Math.max(1, onlinePlayers.length)}／上限 ${config.maxPlayers ?? 6} 人`
+                : `本機 AI 房間：真人 1 人・AI 勢力 ${Object.keys(economies).filter((f) => f !== playerFaction && f !== 'neutral').length}・上限 ${config.maxPlayers ?? 6} 人`}
+            </span>
           )}
           {config.mode === 'quick' ? (
             <>
@@ -2555,9 +2646,10 @@ export function App() {
                             </div>
                             <div className="btn-wrap">
                               {ownedPlayerGenerals.map((g) => {
-                                const checked = marchGenIds.includes(g.id);
                                 const blocked =
                                   g.transfer != null || (g.cityId != null && g.cityId !== selectedNode.id);
+                                // 第八輪：行軍中／不在此城自動不勾（不再停用已勾選鎖死整隊）
+                                const checked = marchGenIds.includes(g.id) && !blocked;
                                 return (
                                   <label
                                     key={g.id}
@@ -2585,7 +2677,7 @@ export function App() {
                                       }}
                                     />
                                     {g.name}（Lv.{g.level} 體{g.stamina}）
-                                    {blocked ? '（不在此城）' : ''}
+                                    {blocked ? (g.transfer ? '（行軍中，不能出征）' : '（不在此城）') : ''}
                                   </label>
                                 );
                               })}
@@ -2596,7 +2688,10 @@ export function App() {
                           </div>
                           <label>
                             出戰兵種（以出發城內守軍為準）
-                            <select value={marchUnitId} onChange={(e) => setMarchUnitId(e.target.value)}>
+                            <select
+                              value={(selectedNode.garrisonTroops[marchUnitId] || 0) > 0 ? marchUnitId : Object.entries(selectedNode.garrisonTroops).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''}
+                              onChange={(e) => setMarchUnitId(e.target.value)}
+                            >
                               {Object.entries(selectedNode.garrisonTroops)
                                 .filter(([, cnt]) => cnt > 0)
                                 .map(([uid, cnt]) => (
@@ -2620,6 +2715,20 @@ export function App() {
                               onChange={(e) => setMarchTroops(Number(e.target.value))}
                             />
                           </label>
+                          {(() => {
+                            const effUid = (selectedNode.garrisonTroops[marchUnitId] || 0) > 0 ? marchUnitId : Object.entries(selectedNode.garrisonTroops).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
+                            if (!effUid) return <div className="hint-text">城內無兵可派（先徵兵或調兵入城）。</div>;
+                            const gensSel = ownedPlayerGenerals.filter((g) => marchGenIds.includes(g.id) && !g.transfer && g.cityId === selectedNode.id);
+                            const cap = gensSel.reduce((sum, g) => sum + getCommandCap(g), 0);
+                            const actual = Math.min(marchTroops, selectedNode.garrisonTroops[effUid] || 0, playerEcon.troopPool[effUid] || 0, cap || marchTroops);
+                            const limit = actual >= marchTroops ? '' : actual === (selectedNode.garrisonTroops[effUid] || 0) ? '（受城內守軍限制）' : actual === (playerEcon.troopPool[effUid] || 0) ? '（受總兵池限制）' : '（受統兵上限限制）';
+                            return (
+                              <div className="hint-text">
+                                出征預覽：{UNIT_MAP[effUid]?.name} 實際出兵 {formatTroopsWithUnit(actual)}{limit}
+                                {gensSel.length > 1 ? `，${gensSel.length} 位武將平分（每隊約 ${formatTroopsWithUnit(Math.floor(actual / gensSel.length))}）` : ''}
+                              </div>
+                            );
+                          })()}
                           <label>
                             行軍陣型
                             <select
@@ -2670,7 +2779,7 @@ export function App() {
                               >
                                 {nb.owner === playerFaction ? '調兵→' : '進攻→'} {nb.name} (
                                 {FACTION_META[nb.owner].name})
-                                {nb.owner !== playerFaction && sides >= 2 ? `（圍攻 ${sides} 面）` : ''}
+                                {nb.owner !== playerFaction ? (sides >= 2 ? `（圍攻 ${sides} 面・傷害×${Math.min(1.3, 1 + 0.1 * (sides - 1)).toFixed(1)}・守軍士氣-${5 * (sides - 1)}${sides >= 3 ? '・無路可退' : ''}）` : '（單面進攻）') : ''}
                               </button>
                             );
                           })}
@@ -3019,7 +3128,11 @@ export function App() {
                 reputation={reputation}
                 loyaltySummary={ownedPlayerGenerals.map((g) => ({ name: g.name, loyalty: g.loyalty }))}
                 supplyText={`目前糧食 ${playerEcon.food}；出征糧耗每1萬兵每格20糧，糧道被劫士氣-20。${config.scenarioObjective ? `劇本目標：${config.scenarioObjective}` : ''}`}
-                diplomacyText={`名聲 ${reputation}（進貢 ${tributeCost(reputation)} 金；背叛名聲-30；聯姻名聲+10）`}
+                diplomacyText={`名聲 ${reputation}（進貢 ${tributeCost(reputation)} 金；背叛名聲-30；聯姻聘禮 ${marriageAllianceEffect().goldCost} 金、名聲+10）`}
+                diplomacyFactions={otherFactions().map((f) => ({ id: f, name: FACTION_META[f].name }))}
+                tributeCostGold={tributeCost(reputation)}
+                marriageCostGold={marriageAllianceEffect().goldCost}
+                allyName={(() => { const r = relations.find((x) => (x.status === 'ally' || x.status === 'truce') && (x.factionA === playerFaction || x.factionB === playerFaction) && (config.mode === 'battle_royale' ? (x.untilMs ?? 0) > Date.now() : x.untilTurn >= turn)); return r ? FACTION_META[r.factionA === playerFaction ? r.factionB : r.factionA].name : null; })()}
                 onTribute={handleTribute}
                 onMarriage={handleMarriage}
                 onBetray={handleBetray}

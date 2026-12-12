@@ -350,11 +350,11 @@ export function calculatePhysicalDamage(
     effectiveDef *= 1.25;
   }
 
-  // 傷害倍率 1.8：第五輪兵力 ×10（2,000→20,000）後，兵力^0.75 只放大約 5.6 倍，
-  // 若倍率維持 1.0，一仗要打的回合數會變成約 1.8 倍；×1.8 補回來，
-  // 讓傷害／兵力比跟原來一樣（民兵互打約 400–500 傷／次變成約 4,000–5,000 傷／次，
-  // 對 2萬兵來說比例不變）。計謀固定傷害另外在 battleEngine ×10。
-  let raw = (numerator / Math.max(10, effectiveDef)) * 1.8;
+  // 第八輪傷害調降：倍率 1.8→1.0。線上實測守軍一擊把劉備 0.24萬打到剩 0.04萬
+  // （2044 傷），單隊幾乎被打殘；倍率降回 1.0 後同條件約 1100 傷，
+  // 再加下方「單次普攻上限＝目標目前兵力 35%」封頂（2400 兵最多挨 840），
+  // 一擊不會打殘整隊，要打多回合才分勝負。殘兵 ≤1200 時允許收尾擊破。
+  let raw = numerator / Math.max(10, effectiveDef);
 
   // Counter multiplier
   raw *= getCounterMultiplier(atkDef.category, defDef.category, attacker.unitId, defender.unitId);
@@ -436,7 +436,8 @@ export function calculatePhysicalDamage(
     raw *= 0.2;
   }
 
-  return { damage: Math.max(1, Math.round(raw)), isCrit };
+  const cap = Math.max(Math.round(defender.troops * 0.35), Math.min(defender.troops, 600)); // 2400 兵上限 840，殘兵 ≤600 可被收尾
+  return { damage: Math.max(1, Math.min(Math.round(raw), cap)), isCrit };
 }
 
 export function calculateStratagemChance(
