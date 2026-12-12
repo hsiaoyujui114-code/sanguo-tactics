@@ -69,12 +69,47 @@ export function generalLocationLabel(
   return '待命（未駐城）';
 }
 
-/** 調度抵達結算（快速＋大亂鬥共用）：到了的武將進駐目的城，隨行兵力加進目的城守軍。 */
+/**
+ * 第九輪戰敗撤退：從戰場城出發，沿道路找最近一座該勢力自己的城。
+ * 戰敗倖存武將撤到那裡，不再滯留剛被敵軍攻下的城（位置顯示敵城、勾選被停用）。
+ * 沒有己城時回 null（待命未駐城），不硬塞進敵城。
+ */
+export function nearestOwnedCityId(
+  nodes: MapNode[],
+  fromCityId: string,
+  faction: string
+): string | null {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  if (!nodeMap.has(fromCityId)) {
+    return nodes.find((n) => n.owner === faction)?.id ?? null;
+  }
+  const queue = [fromCityId];
+  const seen = new Set([fromCityId]);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const node = nodeMap.get(cur);
+    if (!node) continue;
+    if (node.owner === faction) return node.id;
+    for (const nb of node.neighbors) {
+      if (!seen.has(nb)) {
+        seen.add(nb);
+        queue.push(nb);
+      }
+    }
+  }
+  return null;
+}
+
+/** 調度抵達結算（快速＋大亂鬥共用）：到了的武將進駐目的城，隨行兵力加進目的城守軍。
+ * 第九輪：傳入 nodes 時，目的城不是武將自己勢力的城就不結算——出征攻城的行軍
+ * 抵達敵城是去打仗，不是進駐；舊版在開戰前就把攻方武將寫成駐守敵城、兵力加進敵城守軍，
+ * 戰鬥若被其他事件蓋掉，武將就「駐守」在中立／敵城、城歸屬卻沒變。 */
 export function settleTransfers(
   generals: General[],
   turn: number,
   nowMs: number,
-  mode: 'quick' | 'battle_royale'
+  mode: 'quick' | 'battle_royale',
+  nodes?: MapNode[]
 ): {
   generals: General[];
   arrived: { general: General; destCityId: string; unitId?: string; troops?: number }[];
@@ -87,6 +122,10 @@ export function settleTransfers(
         ? g.transfer.arriveAtMs !== undefined && g.transfer.arriveAtMs !== null && nowMs >= g.transfer.arriveAtMs
         : g.transfer.arriveTurn !== undefined && g.transfer.arriveTurn !== null && turn >= g.transfer.arriveTurn;
     if (!done) return g;
+    if (nodes) {
+      const dest = nodes.find((n) => n.id === g.transfer!.toCityId);
+      if (!dest || dest.owner !== g.faction) return g; // 攻城行軍：等戰鬥結算決定去向
+    }
     arrived.push({
       general: g,
       destCityId: g.transfer.toCityId,

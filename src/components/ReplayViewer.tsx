@@ -1,20 +1,27 @@
 // 第七輪：戰鬥回放播放器——一步一步重播每回合的單位位置與戰況。
 // 10×10 格子（攻方紅、守方藍，顯示名字首字），可上一步／下一步／自動播放。
 import React, { useEffect, useMemo, useState } from 'react';
+import { GeneralAvatar } from './GeneralAvatar';
+import type { FactionId } from '../types/game';
 
 export interface ReplayViewerProps {
   steps: {
     index: number;
     turn: number;
     log: string;
-    units: { id: string; name: string; side: string; x: number; y: number; troops: number; morale: number }[];
+    units: { id: string; generalId?: string; faction?: string; name: string; side: string; x: number; y: number; troops: number; morale: number }[];
     gateHp: number;
     wallHp: number;
+    gridSize?: number;
+    isSiege?: boolean;
+    terrain?: string[][];
+    maxGateHp?: number;
+    maxWallHp?: number;
   }[];
   onClose: () => void;
 }
 
-const GRID = 10;
+const DEFAULT_GRID = 10;
 const PLAY_MS = 900;
 
 function isAttacker(side: string): boolean {
@@ -46,13 +53,15 @@ export function ReplayViewer(props: ReplayViewerProps) {
   }, [playing, steps.length]);
 
   const step = steps.length > 0 ? steps[Math.min(pos, steps.length - 1)] : undefined;
+  const grid = step?.gridSize ?? DEFAULT_GRID;
+  const wallCol = grid - 4; // 與戰場一致：攻城戰城牆在右側第 grid-4 欄
 
   // 同一格可能站多個單位：全部疊著顯示（小圓點列），不互相遮掉
   const byCell = useMemo(() => {
     const map = new Map<string, NonNullable<typeof step>['units']>();
     if (step) {
       for (const u of step.units) {
-        if (u.x < 0 || u.x >= GRID || u.y < 0 || u.y >= GRID) continue;
+        if (u.x < 0 || u.x >= grid || u.y < 0 || u.y >= grid) continue;
         const key = `${u.x},${u.y}`;
         const arr = map.get(key);
         if (arr) arr.push(u);
@@ -60,7 +69,7 @@ export function ReplayViewer(props: ReplayViewerProps) {
       }
     }
     return map;
-  }, [step]);
+  }, [step, grid]);
 
   const togglePlay = () => {
     if (!playing && pos >= steps.length - 1) setPos(0); // 播完了再按播放＝從頭播
@@ -99,20 +108,39 @@ export function ReplayViewer(props: ReplayViewerProps) {
             </div>
 
             <div className="replay-layout">
-              <div className="replay-grid" aria-label={`回放棋盤，第 ${step.turn} 回合`}>
-                {Array.from({ length: GRID * GRID }, (_, i) => {
-                  const x = i % GRID;
-                  const y = Math.floor(i / GRID);
+              <div className="replay-grid" style={{ gridTemplateColumns: `repeat(${grid}, 1fr)` }} aria-label={`回放棋盤，第 ${step.turn} 回合`}>
+                {Array.from({ length: grid * grid }, (_, i) => {
+                  const x = i % grid;
+                  const y = Math.floor(i / grid);
                   const units = byCell.get(`${x},${y}`) ?? [];
+                  const terrain = step.terrain?.[y]?.[x];
+                  const isWall = terrain === 'wall' || (step.isSiege && x === wallCol);
+                  const wallBroken = isWall && step.gateHp <= 0 && step.wallHp <= 0;
+                  const wallDamaged = isWall && !wallBroken && (step.gateHp < (step.maxGateHp ?? step.gateHp) || step.wallHp < (step.maxWallHp ?? step.wallHp));
                   return (
-                    <div key={i} className="replay-cell">
+                    <div
+                      key={i}
+                      className={`replay-cell${terrain ? ` terrain-${terrain}` : ''}${isWall ? ' replay-wall' : ''}${wallDamaged ? ' replay-wall-damaged' : ''}${wallBroken ? ' replay-wall-breached' : ''}`}
+                      title={isWall ? `城牆｜城門 ${step.gateHp}｜城牆 ${step.wallHp}` : terrain}
+                    >
+                      {isWall && units.length === 0 && (
+                        <span className="replay-wall-mark" aria-label={wallBroken ? '城牆已破' : wallDamaged ? '城牆受損' : '城牆'}>
+                          {wallBroken ? '破' : '牆'}
+                        </span>
+                      )}
                       {units.map((u) => (
                         <span
                           key={u.id}
                           className={isAttacker(u.side) ? 'replay-unit attacker' : 'replay-unit defender'}
                           title={`${u.name}｜兵力 ${u.troops}｜士氣 ${u.morale}`}
                         >
-                          {u.name.slice(0, 1)}
+                          {/* 第九輪：回放也要有頭像，不再只是名字首字色塊 */}
+                          <GeneralAvatar
+                            generalId={u.generalId ?? u.id}
+                            name={u.name}
+                            faction={(u.faction as FactionId) || 'qun'}
+                            size={22}
+                          />
                         </span>
                       ))}
                     </div>
@@ -137,6 +165,7 @@ export function ReplayViewer(props: ReplayViewerProps) {
                       <div key={u.id} className="unit-row">
                         <strong>
                           <span className={isAttacker(u.side) ? 'replay-legend attacker' : 'replay-legend defender'} />{' '}
+                          <GeneralAvatar generalId={u.generalId ?? u.id} name={u.name} faction={(u.faction as FactionId) || 'qun'} size={24} />{' '}
                           {u.name}
                         </strong>
                         <span className="unit-stats">

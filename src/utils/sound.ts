@@ -136,6 +136,28 @@ export function isBgmEnabled(): boolean {
   return bgmEnabled;
 }
 
+/** 第九輪：音樂是否真的在響（開關開＋計時器在跑＋AudioContext 已啟動）。
+ * 開關記住「開啟」但瀏覽器擋自動播放時，這裡會是 false，介面要顯示「點一下啟用」。 */
+export function isBgmPlaying(): boolean {
+  return bgmEnabled && bgmTimer !== null && ctx !== null && ctx.state === 'running';
+}
+
+/**
+ * 第九輪：使用者第一次點擊／按鍵時呼叫——啟動 AudioContext 並開始音樂。
+ * 舊版進遊戲從沒呼叫 startBgm，開關顯示開啟卻完全無聲，要關再開才有聲。
+ */
+export async function unlockAudioAndBgm(): Promise<boolean> {
+  const ac = getCtx();
+  if (!ac) return false;
+  try {
+    if (ac.state === 'suspended') await ac.resume();
+  } catch {
+    return false;
+  }
+  if (bgmEnabled && ac.state === 'running') startBgm();
+  return isBgmPlaying();
+}
+
 export function setBgmEnabled(v: boolean): void {
   bgmEnabled = v;
   try {
@@ -176,6 +198,14 @@ export function startBgm(): void {
   if (!bgmEnabled || bgmTimer !== null) return;
   const ac = getCtx();
   if (!ac) return;
+  if (ac.state !== 'running') {
+    // 第九輪：自動播放被擋時不要先排音（ctx 時間凍結，音符會堆在一起），
+    // 等 resume 成功（使用者點擊後 unlockAudioAndBgm 也會再呼叫）才真正開始。
+    void ac.resume().then(() => {
+      if (bgmEnabled && ac.state === 'running') startBgm();
+    }).catch(() => undefined);
+    return;
+  }
   try {
     bgmGain = ac.createGain();
     bgmGain.gain.value = 0.07; // 總音量壓低，不蓋過點擊／戰鬥音效

@@ -911,6 +911,19 @@ select {
   gap: 8px;
 }
 
+.battle-result-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 14px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  background: rgba(120, 84, 20, 0.35);
+  color: #fde68a;
+  font-size: 15px;
+}
 .battle-body {
   display: grid;
   grid-template-columns: 1fr 350px;
@@ -1459,6 +1472,21 @@ select {
   background: radial-gradient(circle at 35% 30%, #60a5fa, #1e3a8a);
   border: 1.5px solid #bfdbfe;
 }
+/* 第九輪：回放城牆格（完好／受損裂痕色／已破）與地形底色，不再純色塊 */
+.replay-cell.terrain-forest { background: #1e3a24; }
+.replay-cell.terrain-mountain { background: #4a3f2c; }
+.replay-cell.terrain-water { background: #173a4d; }
+.replay-cell.replay-wall {
+  background: repeating-linear-gradient(0deg, #7a6a55 0 6px, #5b4a38 6px 8px);
+  border-color: #3f2d20;
+}
+.replay-cell.replay-wall-damaged {
+  background: repeating-linear-gradient(45deg, #7a6a55 0 6px, #4a3423 6px 8px);
+}
+.replay-cell.replay-wall-breached { background: #3a2c1e; }
+.replay-wall-mark { font-size: 11px; font-weight: 800; color: #fde68a; text-shadow: 0 1px 2px #000; }
+.replay-wall-breached .replay-wall-mark { color: #fca5a5; }
+.replay-unit .gen-avatar { border-radius: 50%; }
 .replay-legend {
   display: inline-block;
   width: 10px;

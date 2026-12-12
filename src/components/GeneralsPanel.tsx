@@ -16,6 +16,7 @@ interface GeneralsPanelProps {
   mode: GameMode;
   generals: General[];
   prisoners: General[];
+  capturedGenerals?: General[]; // 第九輪：我方被俘武將（明確顯示被誰俘、關在哪）
   economy: FactionEconomy;
   shopSaleActive: boolean;
   // 第五輪：調度要知道地圖（城名、路徑）與現在回合／時間
@@ -36,6 +37,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
   mode,
   generals,
   prisoners,
+  capturedGenerals = [],
   economy,
   shopSaleActive,
   nodes,
@@ -251,6 +253,22 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
           </div>
         );
       })}
+
+      {/* 第九輪：我方被俘武將——戰敗被俘要看得到，不會憑空消失 */}
+      {capturedGenerals.length > 0 && (
+        <div className="sub-box">
+          <div className="section-label">⛓ 我方被俘武將（{capturedGenerals.length} 名）</div>
+          {capturedGenerals.map((g) => (
+            <div key={g.id} className="prisoner-row">
+              <GeneralAvatar generalId={g.id} name={g.name} faction={g.faction} primaryStat={g.primaryStat} size={36} />
+              <span>
+                <strong>{g.name}</strong> 被俘，關押於{nodes.find((n) => n.id === g.cityId)?.name ?? '敵營'}
+                （被俘期間不能出征；對方釋放或招降後才會回來）
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Prisoners */}
       {prisoners.length > 0 && (
