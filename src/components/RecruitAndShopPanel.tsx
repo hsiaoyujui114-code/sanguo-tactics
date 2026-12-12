@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { EQUIPMENT_LIST } from '../data/equipment';
 import { UNIT_DEFINITIONS, UNIT_MAP } from '../data/units';
+import { formatTroops } from '../utils/format';
 import { FactionEconomy, GameMode, General, ShopSlot } from '../types/game';
 
 interface RecruitAndShopPanelProps {
@@ -17,6 +18,7 @@ interface RecruitAndShopPanelProps {
   onRefreshShop: () => void;
   onGachaPull: () => void;
   onBuyEquipment: (eqId: string) => void;
+  recruitCityName?: string; // 第五輪：招募地——選哪座城招募，兵就進駐哪座城守軍
 }
 
 export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
@@ -33,6 +35,7 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
   onRefreshShop,
   onGachaPull,
   onBuyEquipment,
+  recruitCityName,
 }) => {
   const [subTab, setSubTab] = useState<'troops' | 'shop' | 'equip'>('troops');
   const [tierFilter, setTierFilter] = useState<1 | 2 | 3>(1);
@@ -69,6 +72,9 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
 
       {subTab === 'troops' && (
         <>
+          <div className="hint-text">
+            📍 招募地：{recruitCityName ? `${recruitCityName}（兵直接進駐${recruitCityName}守軍，也進總兵力池）` : '未選城'}。想換城招募，先到「據點／出征」點另一座己方城。
+          </div>
           <div className="btn-wrap">
             {([1, 2, 3] as const).map((t) => (
               <button
@@ -96,20 +102,20 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
                     <strong>
                       [T{u.tier}] {u.name}
                     </strong>{' '}
-                    <span className="badge">庫存 {ownedCount}</span>
+                    <span className="badge">庫存 {formatTroops(ownedCount)}</span>
                     <div className="unit-stats">
-                      攻{u.atk} 防{u.def} 移{u.move} 程{u.rangeMin}-{u.rangeMax}｜造價 {u.costGold}金/千｜維護{' '}
-                      {u.upkeepFood}糧
+                      攻{u.atk} 防{u.def} 移{u.move} 程{u.rangeMin}-{u.rangeMax}｜造價 {u.costGold * 10}金/萬｜維護{' '}
+                      {u.upkeepFood}糧/萬
                     </div>
                     <div className="hint-text">{u.traitDesc}</div>
                   </div>
                   <div className="unit-actions">
                     <button
                       className="btn-primary btn-sm"
-                      disabled={locked || economy.gold < u.costGold || (mode === 'quick' && economy.actionPoints < 1)}
-                      onClick={() => onRecruitTroops(u.id, 1000)}
+                      disabled={locked || economy.gold < u.costGold * 10 || (mode === 'quick' && economy.actionPoints < 1)}
+                      onClick={() => onRecruitTroops(u.id, 10000)}
                     >
-                      徵 1,000 ({u.costGold}金)
+                      徵 1萬 ({u.costGold * 10}金)
                     </button>
                   </div>
                 </div>
@@ -122,22 +128,22 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
             <div className="btn-wrap">
               <button
                 className="btn-mini"
-                disabled={(economy.troopPool['t1_militia'] || 0) < 1000 || economy.gold < trainCost('t1_militia', 't2_heavy_spear') || (mode === 'quick' && economy.actionPoints < 1)}
-                onClick={() => onTrainUpgrade('t1_militia', 't2_heavy_spear', 1000)}
+                disabled={(economy.troopPool['t1_militia'] || 0) < 10000 || economy.gold < trainCost('t1_militia', 't2_heavy_spear') || (mode === 'quick' && economy.actionPoints < 1)}
+                onClick={() => onTrainUpgrade('t1_militia', 't2_heavy_spear', 10000)}
               >
                 民兵→重甲槍盾 ({trainCost('t1_militia', 't2_heavy_spear')}金)
               </button>
               <button
                 className="btn-mini"
-                disabled={(economy.troopPool['t1_light_cav'] || 0) < 1000 || economy.gold < trainCost('t1_light_cav', 't2_iron_cav') || (mode === 'quick' && economy.actionPoints < 1)}
-                onClick={() => onTrainUpgrade('t1_light_cav', 't2_iron_cav', 1000)}
+                disabled={(economy.troopPool['t1_light_cav'] || 0) < 10000 || economy.gold < trainCost('t1_light_cav', 't2_iron_cav') || (mode === 'quick' && economy.actionPoints < 1)}
+                onClick={() => onTrainUpgrade('t1_light_cav', 't2_iron_cav', 10000)}
               >
                 輕騎→重裝鐵騎 ({trainCost('t1_light_cav', 't2_iron_cav')}金)
               </button>
               <button
                 className="btn-mini"
-                disabled={(economy.troopPool['t1_short_bow'] || 0) < 1000 || economy.gold < trainCost('t1_short_bow', 't2_crossbow') || (mode === 'quick' && economy.actionPoints < 1)}
-                onClick={() => onTrainUpgrade('t1_short_bow', 't2_crossbow', 1000)}
+                disabled={(economy.troopPool['t1_short_bow'] || 0) < 10000 || economy.gold < trainCost('t1_short_bow', 't2_crossbow') || (mode === 'quick' && economy.actionPoints < 1)}
+                onClick={() => onTrainUpgrade('t1_short_bow', 't2_crossbow', 10000)}
               >
                 短弓→強弩兵 ({trainCost('t1_short_bow', 't2_crossbow')}金)
               </button>

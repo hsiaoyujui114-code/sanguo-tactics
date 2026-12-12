@@ -137,9 +137,9 @@ export const DefensePresetModal: React.FC<DefensePresetModalProps> = ({
             <div className="section-label">2. 單城調兵上限（防止單城耗光總兵力池）</div>
             <input
               type="number"
-              min={500}
+              min={5000}
               max={50000}
-              step={500}
+              step={5000}
               value={preset.maxTroops}
               onChange={(e) => setPreset({ ...preset, maxTroops: Number(e.target.value) })}
             />

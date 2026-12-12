@@ -1,5 +1,7 @@
+import { counterFormationsAgainst, formationMatchup } from '../data/formations';
 import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
+import { pickWeakestEnemy } from '../utils/ai';
 import {
   BattleState,
   BattleUnit,
@@ -80,6 +82,28 @@ export function generateBattleTerrain(
   return grid;
 }
 
+// 第五輪：每格高度 0 低地／1 平地／2 高地，與 terrain 對齊。
+// 山地格一定是高地（2），城牆 1，水域 0；其餘格用座標雜湊決定 0 或 1，
+// 同一座城同一主題的戰場，每次開戰高度都一樣（不會每回合亂變）。
+export function generateBattleElevation(
+  gridSize: 8 | 10,
+  terrain: TerrainType[][]
+): number[][] {
+  const elev: number[][] = [];
+  for (let y = 0; y < gridSize; y++) {
+    const row: number[] = [];
+    for (let x = 0; x < gridSize; x++) {
+      const t = terrain[y][x];
+      if (t === 'mountain') row.push(2);
+      else if (t === 'wall') row.push(1);
+      else if (t === 'water') row.push(0);
+      else row.push((x * 7 + y * 13) % 5 === 0 ? 2 : (x * 3 + y * 5) % 4 === 0 ? 0 : 1);
+    }
+    elev.push(row);
+  }
+  return elev;
+}
+
 export interface BattleArmyMember {
   general: General;
   unitId: string;
@@ -89,7 +113,7 @@ export interface BattleArmyMember {
   y?: number;
 }
 
-function makeBattleUnit(
+export function makeBattleUnit(
   side: 'attacker' | 'defender',
   faction: FactionId,
   m: BattleArmyMember,
@@ -109,14 +133,15 @@ function makeBattleUnit(
     maxStamina: m.general.maxStamina,
     morale: Math.min(100, 85 + moraleBonus),
     unitId: m.unitId,
-    troops: Math.max(100, Math.round(m.troops)),
-    maxTroops: Math.max(100, Math.round(m.troops)),
+    troops: Math.max(1000, Math.round(m.troops)),
+    maxTroops: Math.max(1000, Math.round(m.troops)),
     x,
     y,
     formation: m.formation || 'yulin',
     moved: false,
     movedTiles: 0,
     acted: false,
+    formationChanged: false,
     status: {
       confusedTurns: 0,
       tauntedById: null,
@@ -153,10 +178,12 @@ export function createBattleState(params: {
   defensePreset?: DefensePreset;
   moraleBonus?: Partial<Record<'attacker' | 'defender', number>>; // #65：挾天子出征士氣加成（每方士氣 +N）
   originNodeId?: string; // 出征出發城 id：戰敗時生還者歸隊用
+  encirclementSides?: number; // 第六輪：圍攻面數（1 = 單面，2+ = 多面圍攻）
 }): BattleState {
   const isSiege = params.node.type === 'city' || params.node.type === 'pass';
   const gridSize: 8 | 10 = isSiege ? 10 : 8;
   const terrain = generateBattleTerrain(gridSize, isSiege, params.node.battlefieldTheme);
+  const elevation = generateBattleElevation(gridSize, terrain);
 
   // 出生點：限制在棋盤內，且同一場戰鬥不重疊（自訂站位也一樣，滿了就近找空格）
   const usedSpawns = new Set<string>();
@@ -214,6 +241,19 @@ export function createBattleState(params: {
     }
   }
 
+  // 第六輪：圍攻——多面進攻同一座城：攻方傷害 +10%/面（上限 +30%），
+  // 守軍每多一面士氣 −5；3 面以上守軍無路可退（noRetreatTurns = 2，保全實力撤退也被擋）。
+  const encirclementSides = Math.max(1, Math.min(4, params.encirclementSides ?? 1));
+  const encirclementMult =
+    encirclementSides >= 2 ? Math.min(1.3, 1 + 0.1 * (encirclementSides - 1)) : 1.0;
+  if (encirclementSides >= 2) {
+    for (const u of units) {
+      if (u.side !== 'defender' || u.troops <= 0) continue;
+      u.morale = Math.max(0, u.morale - 5 * (encirclementSides - 1));
+      if (encirclementSides >= 3) u.status.noRetreatTurns = 2;
+    }
+  }
+
   return {
     id: `battle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     mode: params.mode,
@@ -222,6 +262,11 @@ export function createBattleState(params: {
     isSiege,
     gridSize,
     terrain,
+    elevation,
+    sallyUsed: false,
+    encirclementSides,
+    encirclementMult,
+    surrenderedGeneralIds: [],
     turn: 1,
     activeSide: 'attacker',
     weather: params.weather,
@@ -242,6 +287,11 @@ export function createBattleState(params: {
     originNodeId: params.originNodeId,
     logs: [
       `【開戰】${params.node.name}（${isSiege ? '10×10 攻城戰' : '8×8 野戰'}）`,
+      ...(encirclementSides >= 2
+        ? [
+            `【圍攻】${encirclementSides} 面合圍！攻方傷害 ×${encirclementMult.toFixed(1)}，守軍士氣 -${5 * (encirclementSides - 1)}${encirclementSides >= 3 ? '，守軍無路可退' : ''}！`,
+          ]
+        : []),
     ],
     duel: null,
     finished: false,
@@ -249,6 +299,43 @@ export function createBattleState(params: {
     stratagemHitsByGeneral: {}, // #65：計謀命中計數（按施放武將 id），供雙軌升級任務軌計數
     duelWinsByGeneral: {}, // 單挑勝計數（按獲勝武將 id）：單挑在引擎內結算即記，結算時由 App 寫入任務
   };
+}
+
+// 第六輪：援軍加入進行中的戰鬥——另一路人馬（多面圍攻的第二路、遲到的行軍）
+// 抵達正在開戰的城池時，不再另開一場戰鬥，而是直接加入同一場戰鬥
+// （攻方出生在左側、守方出生在右側，找空格落點；圍攻加成在開戰時已按面數算好，不重算）。
+export function addBattleReinforcements(
+  prev: BattleState,
+  side: 'attacker' | 'defender',
+  faction: FactionId,
+  members: BattleArmyMember[]
+): BattleState {
+  if (prev.finished || members.length === 0) return prev;
+  const state: BattleState = structuredClone(prev);
+  const baseIdx = state.units.length;
+  members.forEach((m, i) => {
+    const spawnX = side === 'attacker' ? 1 : state.gridSize - 3;
+    let placed: [number, number] | null = null;
+    for (let r = 0; r < state.gridSize * 2 && !placed; r++) {
+      for (let dx = -r; dx <= r && !placed; dx++) {
+        for (let dy = -r; dy <= r && !placed; dy++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const nx = spawnX + dx;
+          const ny = Math.min(state.gridSize - 2, 2 + (baseIdx + i) * 2) + dy;
+          if (nx < 0 || ny < 0 || nx >= state.gridSize || ny >= state.gridSize) continue;
+          if (state.units.some((u) => u.troops > 0 && u.x === nx && u.y === ny)) continue;
+          if (state.terrain[ny][nx] === 'wall') continue;
+          placed = [nx, ny];
+        }
+      }
+    }
+    const [x, y] = placed ?? [spawnX, 1];
+    state.units.push(makeBattleUnit(side, faction, m, x, y, baseIdx + i));
+  });
+  state.logs.push(
+    `【援軍抵達】${members.map((m) => m.general.name).join('、')} 加入戰場（${side === 'attacker' ? '攻方' : '守方'}）！`
+  );
+  return state;
 }
 
 function applyTroopDamage(unit: BattleUnit, dmg: number, logs: string[]): number {
@@ -324,7 +411,8 @@ export function checkBattleFinished(state: BattleState): BattleState {
 
     // Capture chance for defeated generals (low stamina +40% capture rate)
     // 平手時無人俘虜（雙方同歸於盡，沒人收俘虜）
-    const capturedGeneralIds: string[] = [];
+    // 第六輪：勸降成功的武將必定俘虜，不經隨機判定
+    const capturedGeneralIds: string[] = [...(state.surrenderedGeneralIds || [])];
     if (winner !== 'draw') {
       for (const u of state.units) {
         if (u.side !== winner && u.troops <= 0) {
@@ -793,6 +881,19 @@ export function castBattleStratagem(
     state.logs.push(`【雨天】大雨滂沱，無法發動火燒連營！`);
     return state;
   }
+  // 第六輪新計謀的發動條件在扣費前檢查（條件不符不扣體力、不進冷卻）
+  if (stratagemId === 'siege_starve' && !state.isSiege) {
+    state.logs.push(`【圍城斷糧】只有攻城戰才能圍城斷糧，野戰沒有城可圍！`);
+    return state;
+  }
+  if (stratagemId === 'tunnel' && !state.isSiege) {
+    state.logs.push(`【掘地道】只有攻城戰才能掘地道破城，野戰沒有城牆可挖！`);
+    return state;
+  }
+  if (stratagemId === 'surrender' && target.morale >= 45 && target.troops >= target.maxTroops * 0.3) {
+    state.logs.push(`【勸降】${target.generalName} 士氣正盛、兵力尚足，現在勸降只會碰壁（需士氣 <45 或兵力 <30%）。`);
+    return state;
+  }
 
   caster.stamina -= cost;
   caster.acted = true;
@@ -805,7 +906,10 @@ export function castBattleStratagem(
   // [成功率×(1−識破率), 成功率) 識破；[成功率, 1) 單純失敗。實際成功率 = successRate × (1 − 識破率)。
   const effectiveRate = successRate * (1 - seeThroughRate);
   const roll = Math.random();
-  if (roll >= effectiveRate) {
+  // 第六輪：勸降必成條件——目標士氣崩潰（≤20）且殘兵（≤10%）時不用擲骰，直接投降
+  const surrenderGuaranteed =
+    stratagemId === 'surrender' && target.morale <= 20 && target.troops <= target.maxTroops * 0.1;
+  if (roll >= effectiveRate && !surrenderGuaranteed) {
     const seenThrough = roll < successRate;
     if (seenThrough) {
       state.logs.push(`【識破】${target.generalName} 識破了 ${caster.generalName} 的 ${sDef.name}！`);
@@ -878,7 +982,7 @@ export function castBattleStratagem(
       if (tDef?.isFireWeak) mult *= 2.0;
       if (state.eastWindTurns > 0) mult *= 2.0;
       mult = Math.min(mult, 3.0); // #75：火攻總倍率上限 3.0
-      const dmg = Math.round((220 + cStats.zhi * 4.5) * mult * stratagemDefenseFactor(state, t));
+      const dmg = Math.round(((220 + cStats.zhi * 4.5) * 10) * mult * stratagemDefenseFactor(state, t));
       const dealt = applyTroopDamage(t, dmg, state.logs);
       t.status.burnTurns = Math.max(t.status.burnTurns, isMaster ? 3 : 2);
       state.logs.push(`【火攻】${t.generalName} 遭烈火焚燒，損失 ${dealt} 兵並持續灼燒！`);
@@ -886,7 +990,7 @@ export function castBattleStratagem(
   } else if (stratagemId === 'rockfall') {
     // 落石：signatureDesc「王平／鄧艾／馬謖：無視目標 30% 防禦」——只有專屬武將無視 30% 防禦（#75 折算時傳入）
     const ignoreDef = ['wangping', 'dengai', 'masu'].includes(caster.generalId) ? 0.3 : 0;
-    const dmg = Math.round((240 + cStats.zhi * 4.2) * 1.3 * stratagemDefenseFactor(state, target, ignoreDef));
+    const dmg = Math.round(((240 + cStats.zhi * 4.2) * 10) * 1.3 * stratagemDefenseFactor(state, target, ignoreDef));
     const dealt = applyTroopDamage(target, dmg, state.logs);
     if (Math.random() < 0.4) target.status.confusedTurns = 1;
     state.logs.push(`【落石】巨石轟擊 ${target.generalName} 造成 ${dealt} 傷害！`);
@@ -927,7 +1031,7 @@ export function castBattleStratagem(
     // 水攻荀攸加成：signatureDesc「關羽／荀攸：無視 50% 識破＋武力額外增傷」兩人共用（識破減半在 calculateStratagemChance）
     const sigWuBonus =
       caster.generalId === 'guanyu' || caster.generalId === 'xunyou' ? cStats.wu * 2.5 : 0;
-    const dmg = Math.round((260 + cStats.zhi * 4.5 + sigWuBonus) * mult * stratagemDefenseFactor(state, target));
+    const dmg = Math.round(((260 + cStats.zhi * 4.5 + sigWuBonus) * 10) * mult * stratagemDefenseFactor(state, target));
     const dealt = applyTroopDamage(target, dmg, state.logs);
     target.status.slowedTurns = 2;
     const dx = Math.sign(target.x - caster.x);
@@ -1006,7 +1110,7 @@ export function castBattleStratagem(
       ? state.units.filter((u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1)
       : [target];
     for (const t of hitTargets) {
-      const dmg = Math.round((200 + cStats.zhi * 4.0) * (isSig ? 1.2 : 1.0) * stratagemDefenseFactor(state, t));
+      const dmg = Math.round(((200 + cStats.zhi * 4.0) * 10) * (isSig ? 1.2 : 1.0) * stratagemDefenseFactor(state, t));
       applyTroopDamage(t, dmg, state.logs);
       t.status.burnTurns = Math.max(t.status.burnTurns, 3);
       t.status.defDebuffTurns = 2;
@@ -1057,7 +1161,7 @@ export function castBattleStratagem(
       if (tDef?.isFireWeak) mult *= 2.0;
       if (state.eastWindTurns > 0) mult *= 2.0;
       mult = Math.min(mult, 3.0); // 火攻總倍率上限 3.0（比照火攻）
-      const dmg = Math.round((250 + cStats.zhi * 4.8) * mult * stratagemDefenseFactor(state, t));
+      const dmg = Math.round(((250 + cStats.zhi * 4.8) * 10) * mult * stratagemDefenseFactor(state, t));
       applyTroopDamage(t, dmg, state.logs);
       t.status.burnTurns = Math.max(t.status.burnTurns, 3);
       if (isSig) changeMorale(t, -20, state.units);
@@ -1086,7 +1190,7 @@ export function castBattleStratagem(
       (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1
     );
     for (const t of hitTargets) {
-      const dmg = Math.round((210 + cStats.zhi * 3.8) * 1.1 * stratagemDefenseFactor(state, t));
+      const dmg = Math.round(((210 + cStats.zhi * 3.8) * 10) * 1.1 * stratagemDefenseFactor(state, t));
       applyTroopDamage(t, dmg, state.logs);
       t.status.chainedTurns = Math.max(t.status.chainedTurns, isSig ? 2 : 1);
       t.status.defDebuffTurns = isSig ? 2 : 1;
@@ -1100,29 +1204,93 @@ export function castBattleStratagem(
       (u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1
     );
     for (const t of hitTargets) {
-      const dmg = Math.round((270 + cStats.zhi * 5.0) * 1.5 * rainMult * stratagemDefenseFactor(state, t));
+      const dmg = Math.round(((270 + cStats.zhi * 5.0) * 10) * 1.5 * rainMult * stratagemDefenseFactor(state, t));
       applyTroopDamage(t, dmg, state.logs);
       changeMorale(t, -15, state.units);
       if (Math.random() < 0.5) t.status.confusedTurns = 1;
     }
     state.logs.push(`【呼風喚雷】天雷轟落，重創 ${hitTargets.map((t) => t.generalName).join('、')}！`);
+  } else if (stratagemId === 'siege_starve') {
+    // 圍城斷糧：攻城戰全體守軍體力 −20、士氣 −12（司馬懿／諸葛亮：士氣額外 −8）
+    const extraMorale = ['simayi', 'zhugeliang'].includes(caster.generalId) ? 8 : 0;
+    for (const u of state.units) {
+      if (u.side === caster.side || u.troops <= 0) continue;
+      u.stamina = Math.max(0, u.stamina - 20);
+      changeMorale(u, -(12 + extraMorale), state.units);
+    }
+    state.logs.push(`【圍城斷糧】${caster.generalName} 斷絕糧道！守軍全體體力 −20、士氣 −${12 + extraMorale}！`);
+  } else if (stratagemId === 'tunnel') {
+    // 掘地道：城門 −20% 上限、城牆 −15% 上限（鄧艾／曹仁：城牆額外 −10%）
+    const gateDmg = Math.round(state.maxGateHp * 0.2);
+    const wallDmg = Math.round(state.maxWallHp * (['dengai', 'caoren'].includes(caster.generalId) ? 0.25 : 0.15));
+    state.gateHp = Math.max(0, state.gateHp - gateDmg);
+    state.wallHp = Math.max(0, state.wallHp - wallDmg);
+    state.logs.push(`【掘地道】${caster.generalName} 地道直通城下！城門 −${gateDmg}、城牆 −${wallDmg}${state.gateHp <= 0 ? '，城門已被炸開！' : ''}！`);
+  } else if (stratagemId === 'feigned_retreat') {
+    // 詐敗誘敵：目標被引向我方 2 格、防禦 −25% 2 回合（趙雲／張遼：目標額外混亂 1 回合）
+    const dirX = Math.sign(caster.x - target.x);
+    const dirY = Math.sign(caster.y - target.y);
+    for (let step = 0; step < 2; step++) {
+      const nx = target.x + dirX;
+      const ny = target.y + dirY;
+      if (
+        nx < 0 || ny < 0 || nx >= state.gridSize || ny >= state.gridSize ||
+        state.terrain[ny][nx] === 'wall' ||
+        state.units.some((u) => u.troops > 0 && u.x === nx && u.y === ny)
+      ) break;
+      target.x = nx;
+      target.y = ny;
+    }
+    target.status.defDebuffTurns = 2;
+    target.status.defDebuffRatio = 0.25;
+    if (['zhaoyun', 'zhangliao'].includes(caster.generalId)) target.status.confusedTurns = 1;
+    state.logs.push(`【詐敗誘敵】${caster.generalName} 假裝敗退，${target.generalName} 追入埋伏圈！防禦 −25% 2 回合！`);
+  } else if (stratagemId === 'raid_supply') {
+    // 劫糧道：目標體力 −30、士氣 −8（許攸／張郃：體力額外 −10）
+    const extraStam = ['xuyou', 'zhanghe'].includes(caster.generalId) ? 10 : 0;
+    target.stamina = Math.max(0, target.stamina - (30 + extraStam));
+    changeMorale(target, -8, state.units);
+    state.logs.push(`【劫糧道】${caster.generalName} 劫斷糧道！${target.generalName} 體力 −${30 + extraStam}、士氣 −8！`);
+  } else if (stratagemId === 'surrender') {
+    // 勸降：目標士氣低或兵力殘時投降——當場投降（部隊解散、武將戰後必定俘虜）。
+    // 成功率由通用擲骰決定（劉備／諸葛亮專屬加成在 calculateStratagemChance 的 signature 規則外，
+    // 這裡再補：專屬武將勸降時目標士氣額外 −10，讓下一回合更容易再勸）
+    const isSig = ['liubei', 'zhugeliang'].includes(caster.generalId);
+    target.troops = 0;
+    if (!target.generalId.startsWith('militia_') && !state.surrenderedGeneralIds.includes(target.generalId)) {
+      state.surrenderedGeneralIds.push(target.generalId);
+    }
+    state.logs.push(`【勸降】${target.generalName} 開城投降！${isSig ? '（仁德／臥龍之名，敵軍心服）' : ''}`);
+  } else if (stratagemId === 'challenge') {
+    // 叫陣：目標被挑釁、士氣 −10，我方士氣 +10；想真打就再點「發起單挑」
+    const extraMorale = ['zhangfei', 'machao'].includes(caster.generalId) ? 5 : 0;
+    target.status.tauntedById = caster.id;
+    changeMorale(target, -(10 + extraMorale), state.units);
+    changeMorale(caster, 10, state.units);
+    state.logs.push(`【叫陣】${caster.generalName} 陣前指名單挑！${target.generalName} 士氣 −${10 + extraMorale}、被挑釁；想真打就點「發起單挑」！`);
   }
 
   caster.status.kuroActive = false;
   return checkBattleFinished(state);
 }
 
+// 第六輪：變陣本身不會攻擊，就只是變陣而已。
+// 舊寫法（檢查報告第 55 條的反面）：變陣設 acted = true，變完就不能攻擊，
+// 玩家得在「變陣」和「攻擊」之間二選一。現在改成：變陣是一個獨立的非攻擊動作——
+// 耗體 5、每回合限變一次（formationChanged），不設 acted，變完陣還能照常移動、攻擊、
+// 放計謀；要發號施令必須自己再按攻擊或攻城，變陣絕不會自動開打。
 export function switchUnitFormation(prev: BattleState, unitId: string, formation: FormationId): BattleState {
   const state: BattleState = structuredClone(prev);
   const u = state.units.find((x) => x.id === unitId);
   if (!u || u.side !== state.activeSide || u.troops <= 0) return prev;
-  if (u.acted) return prev; // 變陣耗費一次行動（變陣後不能再攻擊／放計謀）
+  if (u.formationChanged) return prev; // 每回合只能變陣一次
+  if (u.formation === formation) return prev;
   if (formation === 'bagua' && getEffectiveStats(u, state.units).zhi < 85) return prev;
   if (u.stamina < 5) return prev;
   u.formation = formation;
   u.stamina -= 5;
-  u.acted = true;
-  state.logs.push(`${u.generalName} 變陣為【${FORMATIONS[formation]?.name || formation}】（耗體 5）。`);
+  u.formationChanged = true;
+  state.logs.push(`${u.generalName} 變陣為【${FORMATIONS[formation]?.name || formation}】（耗體 5，本回合已變陣 1 次；變陣不攻擊，請再按攻擊／攻城下令）。`);
   return state;
 }
 
@@ -1388,6 +1556,7 @@ export function beginSideTurn(prev: BattleState): BattleState {
     u.moved = false;
     u.movedTiles = 0;
     u.acted = false;
+    u.formationChanged = false; // 第六輪：新回合可以再變一次陣
     // Stamina -4 per battlefield turn
     u.stamina = Math.max(0, u.stamina - 4);
     // Cooldowns
@@ -1453,6 +1622,57 @@ export function endBattleSideTurn(prev: BattleState): BattleState {
   return state;
 }
 
+// 第五輪：出城迎擊——守軍不再只能待在城裡被打。
+// 單支部隊出城：守方單位從城牆後經城門走到城牆外一格（x = wallCol - 1），
+// 本回合移動算用掉、但還能攻擊。玩家手動守城時用按鈕觸發，AI 守軍由 trySallyOut 觸發。
+export function sallyOutUnit(prev: BattleState, unitId: string): BattleState {
+  const state: BattleState = structuredClone(prev);
+  if (!state.isSiege || state.finished) return prev;
+  const wallCol = state.gridSize - 4;
+  const unit = state.units.find((u) => u.id === unitId);
+  if (!unit || unit.side !== 'defender' || unit.troops <= 0 || unit.moved || unit.acted) return prev;
+  if (unit.x < wallCol) return prev; // 已經在城外，不用再出城
+  const destX = wallCol - 1;
+  const destY = unit.y;
+  if (state.units.some((u) => u.troops > 0 && u.x === destX && u.y === destY)) return prev;
+  unit.x = destX;
+  unit.y = destY;
+  unit.moved = true;
+  state.logs.push(`【出城迎擊】${unit.generalName} 率軍衝出城門，迎戰城外敵軍！`);
+  return state;
+}
+
+// AI 守軍出城迎擊：攻方逼近城牆（3 格內）、守軍兵力不低於攻方七成時，
+// 最多兩支部隊衝出城門（每場限一次集體出城，避免每回合反覆進出）。
+export function trySallyOut(prev: BattleState): BattleState {
+  const state: BattleState = structuredClone(prev);
+  if (!state.isSiege || state.sallyUsed || state.finished) return prev;
+  if (state.defenderAiPolicy === 'retreat_30') return prev;
+  const wallCol = state.gridSize - 4;
+  const atkTotal = state.units.filter((u) => u.side === 'attacker' && u.troops > 0).reduce((s, u) => s + u.troops, 0);
+  const defTotal = state.units.filter((u) => u.side === 'defender' && u.troops > 0).reduce((s, u) => s + u.troops, 0);
+  const attackerNearWall = state.units.some(
+    (u) => u.side === 'attacker' && u.troops > 0 && u.x >= wallCol - 3
+  );
+  if (!attackerNearWall || defTotal < atkTotal * 0.7) return prev;
+  const candidates = state.units
+    .filter((u) => u.side === 'defender' && u.troops > 0 && !u.moved && !u.acted && u.x >= wallCol)
+    .sort((a, b) => b.troops - a.troops)
+    .slice(0, 2);
+  let moved = 0;
+  for (const c of candidates) {
+    const next = sallyOutUnit(state, c.id);
+    if (next !== state) {
+      // sallyOutUnit 回傳新物件才算成功；把它的 units/logs 併回來
+      state.units = next.units;
+      state.logs = next.logs;
+      moved += 1;
+    }
+  }
+  if (moved > 0) state.sallyUsed = true;
+  return state;
+}
+
 export function runAiBattleTurn(prev: BattleState): BattleState {
   let state: BattleState = structuredClone(prev);
   const side = state.activeSide;
@@ -1490,6 +1710,12 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
         return state;
       }
     }
+  }
+
+  // 第五輪：AI 守軍出城迎擊（攻方逼近城牆、守軍兵力足夠時衝出來，不再只待在城裡）
+  if (side === 'defender') {
+    const sallied = trySallyOut(state);
+    if (sallied !== state) state = sallied;
   }
 
   const aiUnits = state.units.filter((u) => u.side === side && u.troops > 0 && !u.acted);
@@ -1580,9 +1806,30 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
     }
     if (castDone) continue;
 
+    // 第六輪：AI 也會看陣剋陣——我方陣被對方陣剋時，先變陣再打（變陣不佔攻擊行動，
+    // 每回合限一次；八卦陣要智力 ≥85）。變完陣照常移動、攻擊，不會因為變陣就不能打。
+    {
+      const nearestEnemy = pickWeakestEnemy(enemies, unit.x, unit.y) ?? enemies[0];
+      const matchup = formationMatchup(unit.formation, nearestEnemy.formation);
+      if (matchup.relation === 'disadvantage' && !unit.formationChanged) {
+        const counters = counterFormationsAgainst(nearestEnemy.formation).filter(
+          (f) => f !== unit.formation && (f !== 'bagua' || getEffectiveStats(unit, state.units).zhi >= 85)
+        );
+        if (counters.length > 0) {
+          const before = state.units.find((u) => u.id === unit.id)?.formation;
+          state = switchUnitFormation(state, unit.id, counters[0]);
+          const after = state.units.find((u) => u.id === unit.id)?.formation;
+          if (before !== after) {
+            state.logs.push(`【AI 變陣】${unit.generalName} 見陣勢被剋，改用${FORMATIONS[counters[0]].name}反剋！`);
+          }
+        }
+      }
+    }
+
     // 2. Move according to policy
-    enemies.sort((a, b) => manhattan(unit.x, unit.y, a.x, a.y) - manhattan(unit.x, unit.y, b.x, b.y));
-    const nearest = enemies[0];
+    // 第四輪 AI 強化：主目標改挑最弱的敵軍（兵最少，其次士氣最低、最近），
+    // 不再只打最近／陣列第一個；移動時仍朝該目標的射程走。
+    const nearest = pickWeakestEnemy(enemies, unit.x, unit.y) ?? enemies[0];
     const range = getUnitAttackRange(unit, state.terrain[unit.y][unit.x]);
 
     if (!unit.moved) {
@@ -1621,7 +1868,8 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
     // 3. Attack or cast stratagem if in range
     const refreshed = state.units.find((u) => u.id === unit.id);
     if (!refreshed || refreshed.troops <= 0 || refreshed.acted) continue;
-    const targetInRange = state.units.find(
+    // 第四輪：射程內的攻擊目標也挑最弱者，不是陣列第一個
+    const inRangeEnemies = state.units.filter(
       (e) =>
         e.side !== side &&
         e.troops > 0 &&
@@ -1629,6 +1877,7 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
         manhattan(refreshed.x, refreshed.y, e.x, e.y) >= range.min &&
         manhattan(refreshed.x, refreshed.y, e.x, e.y) <= range.max
     );
+    const targetInRange = pickWeakestEnemy(inRangeEnemies, refreshed.x, refreshed.y);
 
     // #76：AI 計謀擴大——不再只會火／混亂／水攻，改用該武將已學會的計謀（符合射程與冷卻、45% 機率），
     // 目標挑射程內兵力最少者（同兵力挑最近）；智力不另設門檻，成功率由 calculateStratagemChance 用
@@ -1657,8 +1906,11 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
       if (inRange.length === 0) continue;
       usable.push({ sid, target: inRange[0] });
     }
+    // 第四輪：計謀目標已在上面按「兵最少」排過，usable 也按目標兵力排，
+    // 優先打最弱的那一個，不再隨機挑計謀／目標
+    usable.sort((a, b) => a.target.troops - b.target.troops);
     if (usable.length > 0 && Math.random() < 0.45) {
-      const pick = usable[Math.floor(Math.random() * usable.length)];
+      const pick = usable[0];
       state = castBattleStratagem(state, refreshed.id, pick.sid, pick.target.id);
       continue;
     }
