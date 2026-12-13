@@ -201,6 +201,12 @@ export function App() {
 
   // 連線伺服器：斷線自動重連（2s、4s、8s、16s、32s，最多 5 次）；收到非字串訊息直接忽略
   const connectWs = (url: string, roomCode: string, faction: FactionId, maxPlayers: number) => {
+    // 離線時多人連線需要網路：明確提示並改玩本機 AI，不卡死、不白屏、不無限重連
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setWsConnected(false);
+      pushLog('【連線】目前沒有網路，多人連線需要網路；已改為本機 AI 對戰，單人功能照常。');
+      return;
+    }
     wsIntentionalCloseRef.current = false;
     wsJoinRef.current = { url, roomCode, faction, maxPlayers };
     let ws: WebSocket;

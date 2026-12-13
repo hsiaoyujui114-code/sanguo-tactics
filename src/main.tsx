@@ -44,6 +44,19 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
   }
 }
 
+// 離線快取：有網路先開一次，之後沒網路重新整理也能進遊戲（單人模式）。
+// scope 用相對路徑，GitHub Pages 子路徑 /sanguo-tactics/ 也正確。
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+      .then((reg) => reg.update())
+      .catch(() => {
+        // 註冊失敗不擋遊戲，線上照常玩，只是沒有離線快取
+      });
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
