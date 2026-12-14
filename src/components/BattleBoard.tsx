@@ -8,8 +8,13 @@ import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
 import { formatTroops, formatTroopsWithUnit } from '../utils/format';
 import { GeneralAvatar } from './GeneralAvatar';
+import { HowToPlayModal } from './HowToPlayModal';
 import {
   attackBattleUnit,
+  COMBINED_ATTACK_RULES,
+  executeCombinedAttack,
+  previewCombinedAttack,
+  type CombinedAttackMode,
   attackGateOrWall,
   castBattleStratagem,
   closeDuelModal,
@@ -129,11 +134,18 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   const [castingStratagemId, setCastingStratagemId] = useState<string | null>(null);
   // 操作提示：點到射程外／行動已用完／計謀目標無效時顯示原因，不再靜默無反應
   const [hint, setHint] = useState<string | null>(null);
+  // 第十輪：全體／部分攻擊預覽、怎麼玩、合擊動畫閃爍
+  const [combinedMode, setCombinedMode] = useState<CombinedAttackMode | null>(null);
+  const [partialPickIds, setPartialPickIds] = useState<string[]>([]);
+  const [showHowTo, setShowHowTo] = useState(false);
+  const [combinedFlash, setCombinedFlash] = useState(false);
 
   // 新戰鬥開始時重選部隊（舊 selectedId 可能指向上一場的部隊）
   useEffect(() => {
     setSelectedId(pickPlayerUnit(battle));
     setCastingStratagemId(null);
+    setCombinedMode(null);
+    setPartialPickIds([]);
   }, [battle.id]);
 
   const selectedUnit = useMemo(
@@ -287,6 +299,43 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     );
   }, [battle.units, selectedUnit, adjacentEnemy]);
 
+  // 第十輪合擊預覽：全體／部分共用同一份判定（人物＋陣容 vs 敵方防禦）
+  const allPreview = previewCombinedAttack(battle, playerSide, 'all');
+  const partialPreview = previewCombinedAttack(battle, playerSide, 'partial', partialPickIds);
+  const combinedPreview =
+    combinedMode === 'all' ? allPreview : combinedMode === 'partial' ? partialPreview : null;
+  const openCombined = (mode: CombinedAttackMode) => {
+    if (mode === 'partial' && partialPickIds.length === 0) {
+      // 預設勾攻擊點最高 2 位，玩家可再改勾選
+      const eligible = battle.units.filter(
+        (u) => u.side === playerSide && u.troops > 0 && !u.acted && u.status.confusedTurns <= 0
+      );
+      setPartialPickIds(
+        [...eligible]
+          .sort((a, b) => b.troops * (b.stats.wu + b.stats.tong) - a.troops * (a.stats.wu + a.stats.tong))
+          .slice(0, 2)
+          .map((u) => u.id)
+      );
+    }
+    setCombinedMode(mode);
+  };
+  const confirmCombined = () => {
+    if (!combinedMode || !combinedPreview?.canUse) return;
+    const next = executeCombinedAttack(
+      battle,
+      playerSide,
+      combinedMode,
+      combinedMode === 'partial' ? partialPickIds : undefined
+    );
+    setCombinedMode(null);
+    setCombinedFlash(true);
+    window.setTimeout(() => setCombinedFlash(false), 900);
+    setHint(
+      `${COMBINED_ATTACK_RULES[combinedMode].name}完成：預估造成 ${combinedPreview.estimatedTotalDamage} 傷、敵軍反擊 ${combinedPreview.estimatedCounterDamage} 傷，詳情看戰報。參戰武將本回合已行動${combinedMode === 'partial' ? '，未參戰的還能行動' : ''}。`
+    );
+    onUpdateBattle(next);
+  };
+
   const bgUrl = battle.isSiege ? './bg/battle-siege-bg.jpg' : './bg/battle-field-bg.jpg';
 
   // 第五輪：城牆狀態（完好／受損／已破）——城門城牆血量一半以下算受損，兩者都歸零算已破
@@ -351,8 +400,27 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             </div>
           </div>
           <div className="battle-header-actions">
+            <button className="btn-secondary" onClick={() => setShowHowTo(true)}>
+              ❓ 怎麼玩
+            </button>
             {!battle.finished && (
               <>
+                <button
+                  className="btn-danger"
+                  disabled={!allPreview.canUse}
+                  title={allPreview.canUse ? '全部可參戰武將一起攻擊，先看預覽' : allPreview.reasons.join('；')}
+                  onClick={() => openCombined('all')}
+                >
+                  ⚔ 全體攻擊{allPreview.cooldownRemaining > 0 ? `（冷卻 ${allPreview.cooldownRemaining} 回合）` : ''}
+                </button>
+                <button
+                  className="btn-warning"
+                  disabled={!isPlayerTurn || battle.finished || Boolean(battle.duel)}
+                  title="勾選一部分武將一起攻擊，先看預覽"
+                  onClick={() => openCombined('partial')}
+                >
+                  ⚔ 部分攻擊
+                </button>
                 <button
                   className="btn-secondary"
                   onClick={() => onUpdateBattle(resolveFullAutoBattle(battle))}
@@ -465,7 +533,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       {elev === 0 && t !== 'water' && <span className="tile-elev">▽低</span>}
                       {unit && (
                         <div
-                          className={`unit-token side-${unit.side} ${unit.acted ? 'acted' : ''} ${unit.status.burnTurns > 0 ? 'battle-anim-fire' : unit.acted ? 'battle-anim-hit' : ''}`}
+                          className={`unit-token side-${unit.side} ${unit.acted ? 'acted' : ''} ${combinedFlash ? 'battle-anim-allout' : unit.status.burnTurns > 0 ? 'battle-anim-fire' : unit.acted ? 'battle-anim-hit' : ''}`}
                           style={{
                             borderColor: FACTION_META[unit.faction].color,
                             backgroundColor: FACTION_META[unit.faction].bg,
@@ -644,6 +712,35 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   )}
                 </div>
 
+                {/* 第十輪：全體攻擊／部分攻擊（合擊） */}
+                <div className="action-section">
+                  <div className="section-label">合擊（依人物與陣容判定，先看預覽）</div>
+                  <div className="btn-wrap">
+                    <button
+                      className="btn-danger"
+                      disabled={!allPreview.canUse}
+                      title={allPreview.canUse ? undefined : allPreview.reasons.join('；')}
+                      onClick={() => openCombined('all')}
+                    >
+                      ⚔ 全體攻擊
+                    </button>
+                    <button
+                      className="btn-warning"
+                      disabled={!isPlayerTurn || battle.finished || Boolean(battle.duel)}
+                      onClick={() => openCombined('partial')}
+                    >
+                      ⚔ 部分攻擊（勾選武將）
+                    </button>
+                  </div>
+                  <div className="hint-text">
+                    全體：全部可參戰武將一起上，威力最大，耗體 12、冷卻 3 回合。
+                    部分：勾 2 位以上但不是全部，耗體 8、每回合限 1 次，未參戰的還能行動。
+                    {!allPreview.canUse && allPreview.reasons.length > 0
+                      ? ` 全體攻擊目前不能用：${allPreview.reasons.join('；')}。`
+                      : ` 全體攻擊預估：攻擊力 ${allPreview.attackScore} vs 防禦力 ${allPreview.defenseScore}，約造成 ${allPreview.estimatedTotalDamage} 傷。`}
+                  </div>
+                </div>
+
                 {/* Stratagems */}
                 <div className="action-section">
                   <div className="section-label">
@@ -776,6 +873,127 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             </div>
           </div>
         </div>
+
+        {/* 第十輪合擊預覽：參戰人物、攻擊力、防禦力、陣剋、預估傷害看懂再按 */}
+        {combinedMode && combinedPreview && (
+          <div className="modal-overlay combined-overlay" onClick={() => setCombinedMode(null)}>
+            <div className="modal-card wide combined-card" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>
+                  ⚔ {COMBINED_ATTACK_RULES[combinedMode].name}預覽
+                  {combinedMode === 'partial' ? '（勾選要一起打的武將）' : '（全部可參戰武將一起上）'}
+                </h3>
+                <button className="btn-mini" onClick={() => setCombinedMode(null)}>
+                  取消
+                </button>
+              </div>
+              <div className="combined-scroll">
+                {combinedMode === 'partial' && (
+                  <div className="sub-box">
+                    <div className="section-label">
+                      勾選參戰武將（2 位以上、不是全部；可參戰共 {partialPreview.eligibleCount} 位）
+                    </div>
+                    <div className="btn-wrap">
+                      {battle.units
+                        .filter((u) => u.side === playerSide && u.troops > 0)
+                        .map((u) => {
+                          const inPreview = partialPreview.participants.some((p) => p.unitId === u.id);
+                          const excluded = partialPreview.excluded.find((x) => x.generalName === u.generalName);
+                          const checked = partialPickIds.includes(u.id);
+                          return (
+                            <label key={u.id} className="check-item" title={excluded?.reason}>
+                              <input
+                                type="checkbox"
+                                checked={checked && !excluded}
+                                disabled={Boolean(excluded)}
+                                onChange={(e) =>
+                                  setPartialPickIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, u.id]
+                                      : prev.filter((id) => id !== u.id)
+                                  )
+                                }
+                              />
+                              {u.generalName}（{UNIT_MAP[u.unitId]?.name} {formatTroops(u.troops)}）
+                              {excluded ? `（${excluded.reason}）` : inPreview ? '' : ''}
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+                <div className="sub-box">
+                  <div className="section-label">
+                    參戰人物（攻擊力 {combinedPreview.attackScore}）
+                  </div>
+                  {combinedPreview.participants.map((p) => (
+                    <div key={p.unitId} className="hint-text">
+                      {p.generalName}（{p.unitName}・{p.formationName}）武 {p.wu}／統 {p.tong}／兵{' '}
+                      {formatTroops(p.troops)}／體 {p.stamina}／士氣 {p.morale} → 攻擊點 {p.attackPoints}
+                    </div>
+                  ))}
+                  {combinedPreview.participants.length === 0 && (
+                    <div className="hint-text">還沒有參戰武將。</div>
+                  )}
+                  {combinedPreview.excluded.length > 0 && (
+                    <div className="hint-text">
+                      不能參戰：{combinedPreview.excluded.map((x) => `${x.generalName}（${x.reason}）`).join('、')}
+                    </div>
+                  )}
+                </div>
+                <div className="sub-box">
+                  <div className="section-label">
+                    敵方防禦（防禦力 {combinedPreview.defenseScore}，陣剋{combinedPreview.formationLabel} ×
+                    {combinedPreview.formationMult.toFixed(2)}，{combinedPreview.compositionNote}）
+                  </div>
+                  {combinedPreview.targets.map((t) => (
+                    <div key={t.unitId} className="hint-text">
+                      {t.generalName}（{t.unitName}・{t.formationName}）統 {t.tong}／兵{' '}
+                      {formatTroops(t.troops)}／防禦點 {t.defensePoints} → 預估損失{' '}
+                      {t.estimatedDamage} 兵（{t.estimatedPct}%）
+                    </div>
+                  ))}
+                  <div>
+                    預估總傷害 <strong>{combinedPreview.estimatedTotalDamage}</strong>，敵軍反擊約{' '}
+                    <strong>{combinedPreview.estimatedCounterDamage}</strong>
+                    {combinedPreview.gateDamage > 0
+                      ? `，城門 -${combinedPreview.gateDamage}、城牆 -${combinedPreview.wallDamage}`
+                      : ''}
+                    。
+                  </div>
+                </div>
+                <div className="sub-box">
+                  <div className="section-label">判定公式（透明計算）</div>
+                  {combinedPreview.formulaLines.map((line, i) => (
+                    <div key={i} className="hint-text">
+                      {line}
+                    </div>
+                  ))}
+                  {combinedPreview.reasons.map((r) => (
+                    <div key={r} className="hint-text attack-error">
+                      ⚠️ {r}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn-secondary" onClick={() => setCombinedMode(null)}>
+                  先不打
+                </button>
+                <button
+                  className="btn-danger"
+                  disabled={!combinedPreview.canUse}
+                  title={combinedPreview.canUse ? undefined : combinedPreview.reasons.join('；')}
+                  onClick={confirmCombined}
+                >
+                  {COMBINED_ATTACK_RULES[combinedMode].name}！
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showHowTo && <HowToPlayModal onClose={() => setShowHowTo(false)} />}
 
         {/* 5-Round Duel Modal */}
         {battle.duel && (

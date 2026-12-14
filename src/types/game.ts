@@ -203,6 +203,14 @@ export interface MapNode {
   buildings?: CityBuildings; // 第七輪城池建設等級（存檔保存）
 }
 
+// 第十輪進攻選擇：每位大將自己選的兵種與兵力，戰場單位一一對應
+export interface MarchAssignment {
+  generalId: string;
+  unitId: string;
+  troops: number;
+  formation?: FormationId;
+}
+
 export interface MarchOrder {
   id: string;
   fromNodeId: string;
@@ -218,6 +226,7 @@ export interface MarchOrder {
   supplyCut?: boolean; // 第七輪糧道被劫
   distance?: number; // 第七輪糧道距離（段數）
   bypassPass?: boolean; // 暗度陳倉
+  assignments?: MarchAssignment[]; // 第十輪：逐將部隊（有值時抵達開戰照此出兵，不平分）
 }
 
 export interface BattleUnit {
@@ -274,6 +283,10 @@ export interface BattleState {
   terrain: TerrainType[][]; // [y][x]
   elevation: number[][]; // 第五輪：每格高度 0 低地／1 平地／2 高地（[y][x]，與 terrain 對齊）
   sallyUsed: boolean; // 第五輪：本場守軍是否已出城迎擊過（每場限一次集體出城）
+  // 第十輪：全體攻擊（全軍總攻）每方上次施放的戰鬥回合，冷卻 3 回合（舊存檔／舊測試可缺）
+  lastAllOutAttackTurn?: Partial<Record<'attacker' | 'defender', number>>;
+  // 第十輪：部分攻擊（勾選一部分武將合擊）每方上次施放回合，每回合限 1 次
+  lastPartialAttackTurn?: Partial<Record<'attacker' | 'defender', number>>;
   // 第六輪：圍攻——同一座城同時被幾個不同方向／出發城進攻（1 = 單面，2+ = 圍攻）
   encirclementSides: number;
   encirclementMult: number; // 圍攻傷害倍率（1 + 0.1 × (面數 − 1)，上限 1.3）
@@ -398,6 +411,7 @@ export interface IncomingAttackAlert {
   attackerTroops: number;
   expiresAtMs: number;
   fromNodeId?: string; // 敵軍出發城：接管防禦開戰時帶回，戰敗生還者歸隊用
+  attackerAssignments?: MarchAssignment[]; // 第十輪：攻方逐將部隊
 }
 
 export type QuickMapPreset = 'standard_3k' | 'river_naval' | 'mountain_pass' | 'full_13_provinces';
