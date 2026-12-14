@@ -908,6 +908,8 @@ select {
 }
 .battle-header-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -1696,3 +1698,66 @@ select {
 /* 第七輪：地圖縮放按鈕（手機好點，桌面不擋地圖） */
 .map-zoom-controls { position: absolute; top: 14px; right: 14px; z-index: 5; display: flex; gap: 6px; }
 .map-zoom-controls button { min-width: 44px; min-height: 44px; font-size: 16px; border-radius: 8px; }
+
+/* 第十輪：怎麼玩／進攻選擇／合擊預覽 */
+.howto-overlay,
+.attack-setup-overlay,
+.combined-overlay {
+  z-index: 130;
+}
+.howto-card,
+.attack-setup-card,
+.combined-card {
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+.howto-scroll,
+.combined-scroll,
+.attack-general-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.howto-section {
+  margin-bottom: 10px;
+}
+.howto-section ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  line-height: 1.65;
+}
+.attack-general-row {
+  border: 1px solid rgba(212, 174, 106, 0.25);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.attack-general-row.selected {
+  border-color: var(--gold);
+  background: rgba(212, 174, 106, 0.08);
+}
+.attack-assignment-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  align-items: end;
+}
+.attack-assignment-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.attack-error {
+  color: #fca5a5;
+}
+@keyframes battle-allout {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); box-shadow: 0 0 18px 6px rgba(239, 68, 68, 0.8); }
+  100% { transform: scale(1); }
+}
+.battle-anim-allout {
+  animation: battle-allout 0.85s ease;
+  z-index: 3;
+  position: relative;
+}

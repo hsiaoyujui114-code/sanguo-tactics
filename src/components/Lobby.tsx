@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { getGeneralDeed } from '../data/deeds';
 import { GeneralAvatar } from './GeneralAvatar';
 import { TutorialModal } from './TutorialModal';
+import { HowToPlayModal } from './HowToPlayModal';
 import { CustomEditor } from './CustomEditor';
 import { DIFFICULTIES, SCENARIOS } from '../data/round7';
 import { createMapNodes } from '../data/maps';
@@ -86,6 +87,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [showStratagemCodex, setShowStratagemCodex] = useState(false);
   // 第四輪：大廳也能看新手教學
   const [showTutorial, setShowTutorial] = useState(false);
+  const [showHowTo, setShowHowTo] = useState(false); // 第十輪怎麼玩
   const [showFutureNotice, setShowFutureNotice] = useState<'quests' | null>(null);
 
   const factionGenerals = useMemo(() => {
@@ -173,6 +175,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
         <div className="topbar-actions">
           <button className="btn-ghost" onClick={() => setShowTutorial(true)}>
             📖 新手教學
+          </button>
+          <button className="btn-ghost" onClick={() => setShowHowTo(true)}>
+            ❓ 怎麼玩
           </button>
           <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
             📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
@@ -556,6 +561,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       )}
       {/* 第四輪：新手教學 */}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
+      {showHowTo && <HowToPlayModal onClose={() => setShowHowTo(false)} />}
 
       {/* Stratagem Codex Modal */}
       {showStratagemCodex && (

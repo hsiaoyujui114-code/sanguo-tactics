@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
+import { HowToPlayModal } from './components/HowToPlayModal';
+import { validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
 import { GeneralsPanel } from './components/GeneralsPanel';
@@ -44,6 +47,7 @@ import {
   General,
   IncomingAttackAlert,
   MapNode,
+  MarchAssignment,
   MarchOrder,
   RandomEventState,
   RoomConfig,
@@ -121,6 +125,8 @@ export function App() {
   const [showQuestModal, setShowQuestModal] = useState<boolean>(false);
   // 第四輪新功能：教學／存檔／戰績視窗、音效開關、連線在線人數
   const [showTutorial, setShowTutorial] = useState<boolean>(false);
+  const [showHowTo, setShowHowTo] = useState<boolean>(false); // 第十輪怎麼玩
+  const [attackSetup, setAttackSetup] = useState<{ originId: string; targetId: string } | null>(null); // 第十輪進攻選擇
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
   const [saves, setSaves] = useState<SaveSlotInfo[]>([]);
   const [showStats, setShowStats] = useState<boolean>(false);
@@ -172,7 +178,8 @@ export function App() {
       isAutoAtk?: boolean,
       originNodeId?: string,
       encirclementSides?: number,
-      supplyMoralePenalty?: number
+      supplyMoralePenalty?: number,
+      attackerAssignments?: MarchAssignment[]
     ) => void,
     pushLog: (() => {}) as (msg: string) => void, // 佔位值，見上方註解
     shopRefreshSec,
@@ -698,7 +705,8 @@ export function App() {
     isAutoAtk = false,
     originNodeId?: string,
     encirclementSides?: number, // 第六輪：圍攻面數（不傳 = 單面）
-    supplyMoralePenalty = 0 // 第七輪糧道：糧不足／斷糧時攻方士氣懲罰（真扣士氣，不只寫 log）
+    supplyMoralePenalty = 0, // 第七輪糧道：糧不足／斷糧時攻方士氣懲罰（真扣士氣，不只寫 log）
+    attackerAssignments?: MarchAssignment[] // 第十輪：逐將選的兵種兵力，有值就照此出兵不平分
   ) => {
     // 第八輪兵力精確分配：總量不膨脹（舊版每隊至少 2000／5000，5 將分 6000 會變 10000）
     const splitTroops = (total: number, count: number): number[] => {
@@ -712,14 +720,22 @@ export function App() {
       .filter((g): g is General => Boolean(g));
     const atkSplit = splitTroops(Math.max(0, atkTroops), Math.max(1, atkGens.length));
     const attackers: BattleArmyMember[] =
-      atkGens.length > 0
-        ? atkGens.map((g, idx) => ({
-            general: g,
-            unitId: atkUnitId,
-            troops: Math.max(1, atkSplit[idx]),
-            formation: atkFormation,
-          }))
-        : [{ general: makeMilitiaGeneral(), unitId: atkUnitId, troops: Math.max(1, atkTroops), formation: atkFormation }];
+      attackerAssignments && attackerAssignments.length > 0
+        ? attackerAssignments
+            .flatMap((a) => {
+              const g = generals.find((x) => x.id === a.generalId);
+              return g
+                ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || atkFormation }]
+                : [];
+            })
+        : atkGens.length > 0
+          ? atkGens.map((g, idx) => ({
+              general: g,
+              unitId: atkUnitId,
+              troops: Math.max(1, atkSplit[idx]),
+              formation: atkFormation,
+            }))
+          : [{ general: makeMilitiaGeneral(), unitId: atkUnitId, troops: Math.max(1, atkTroops), formation: atkFormation }];
 
     // 第八輪守城一致性：守方武將＝實際駐守該城的武將（cityId 相符、未行軍、未被俘，最多 5 位），
     // 兵力＝城池守軍總量精確分配，總量不超過城兵；無駐將時只有守城民兵隊帶城兵出戰，
@@ -1392,7 +1408,7 @@ export function App() {
             // 敵軍來襲：已有警報在等處理時不覆蓋舊警報（舊的會憑空消失），改由自動防禦立即迎戰
             if (alertActive || alertSetThisTick) {
               L.pushLog(`⚠️ 另一路${FACTION_META[m.owner].name} 軍同時兵臨 ${target.name}，自動防禦立即迎戰！`);
-              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0, m.assignments);
             } else {
               setIncomingAlert({
                 id: m.id,
@@ -1404,6 +1420,7 @@ export function App() {
                 attackerTroops: m.troops,
                 expiresAtMs: now + 10000,
                 fromNodeId: m.fromNodeId,
+                attackerAssignments: m.assignments,
               });
               alertSetThisTick = true;
               L.pushLog(`⚠️ 【十秒警報】${FACTION_META[m.owner].name} 軍兵臨 ${target.name}！`);
@@ -1418,15 +1435,24 @@ export function App() {
               openBattle.targetNodeId === target.id &&
               openBattle.attackerFaction === m.owner
             ) {
-              const members: BattleArmyMember[] = m.generalIds
-                .map((gid) => L.generals.find((g) => g.id === gid))
-                .filter((g): g is General => Boolean(g))
-                .map((g, idx, arr) => ({
-                  general: g,
-                  unitId: m.unitId,
-                  troops: Math.max(2000, Math.round(m.troops / arr.length)),
-                  formation: m.formation,
-                }));
+              const members: BattleArmyMember[] =
+                m.assignments && m.assignments.length > 0
+                  ? m.assignments
+                      .flatMap((a) => {
+                        const g = L.generals.find((x) => x.id === a.generalId);
+                        return g
+                          ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || m.formation }]
+                          : [];
+                      })
+                  : m.generalIds
+                      .map((gid) => L.generals.find((g) => g.id === gid))
+                      .filter((g): g is General => Boolean(g))
+                      .map((g, idx, arr) => ({
+                        general: g,
+                        unitId: m.unitId,
+                        troops: Math.max(2000, Math.round(m.troops / arr.length)),
+                        formation: m.formation,
+                      }));
               if (members.length > 0) {
                 const sidesNow = encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId);
                 const addedSides = Math.max(0, sidesNow - (openBattle.encirclementSides ?? 1));
@@ -1436,10 +1462,10 @@ export function App() {
                 L.pushLog(`【援軍會師】${members.map((x) => x.general.name).join('、')} 抵達 ${target.name}，加入正在進行的戰鬥！`);
               }
             } else {
-              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
+              L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, false, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0, m.assignments);
             }
           } else {
-            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0);
+            L.triggerBattle(target, m.owner, m.generalIds, m.unitId, m.troops, m.formation, true, true, m.fromNodeId, encirclementSidesFor(L.marches, target.id, m.owner, m.fromNodeId), m.supplyCut ? 20 : 0, m.assignments);
           }
         } else {
           remaining.push(m);
@@ -1737,6 +1763,183 @@ export function App() {
         }`
       );
     }
+  };
+
+  // 第十輪進攻流程：按「我要進攻」先選將選兵（AttackSetupModal），
+  // 按「進攻○○」才走到這裡；逐將兵種兵力照選擇扣兵、出兵、進戰場，不平分不換兵種。
+  const handleLaunchAttack = (
+  originNode: MapNode,
+  targetNode: MapNode,
+  assignments: AttackAssignment[],
+  formation: FormationId,
+  bypass: boolean
+  ) => {
+  if (originNode.owner!== playerFaction || targetNode.owner === playerFaction) return;
+  if (
+  config.mode === 'battle_royale' &&
+  newbieProtRemainingSec > 0 &&
+  targetNode.owner!== 'neutral'
+  ) {
+  pushLog(`免戰保護期剩餘 ${newbieProtRemainingSec} 秒，暫不可攻擊其他玩家城池！`);
+  return;
+  }
+  const bypassAll = bypass || chencangReady;
+  if (
+  targetNode.type === 'pass' &&
+  targetNode.owner!== 'neutral' &&
+  !bypassAll
+  ) {
+  pushLog('關隘封鎖中！需先攻破關隘或使用「暗度陳倉」。');
+  return;
+  }
+  const validation = validateAttackAssignments({
+  assignments,
+  origin: originNode,
+  target: targetNode,
+  generals: ownedPlayerGenerals,
+  nodes,
+  troopPool: playerEcon.troopPool,
+  });
+  if (!validation.ok) {
+  for (const err of validation.errors) pushLog(`【進攻${targetNode.name}】${err}`);
+  return;
+  }
+  const gens = assignments
+  .map((a) => ownedPlayerGenerals.find((g) => g.id === a.generalId))
+  .filter((g): g is General => Boolean(g));
+  const totalTroops = validation.totalTroops;
+  const supply = supplyStatus({ troops: totalTroops, distance: 1, food: playerEcon.food});
+  if (!consumeAp(1)) return;
+  setAttackSetup(null);
+  setEconomies((prev) => {
+  const pool = {...prev[playerFaction].troopPool};
+  for (const [unitId, sum] of Object.entries(validation.troopsByUnit)) {
+  pool[unitId] = Math.max(0, (pool[unitId] || 0) - sum);
+  }
+  return {
+  ...prev,
+  [playerFaction]: {
+  ...prev[playerFaction],
+  food: Math.max(0, prev[playerFaction].food - supply.foodCost),
+  troopPool: pool,
+  },
+  };
+  });
+  setNodes((prev) =>
+  prev.map((n) => {
+  if (n.id!== originNode.id) return n;
+  const garrison = {...n.garrisonTroops};
+  for (const [unitId, sum] of Object.entries(validation.troopsByUnit)) {
+  garrison[unitId] = Math.max(0, (garrison[unitId] || 0) - sum);
+  }
+  return {...n, garrisonTroops: garrison};
+  })
+  );
+  pushLog(`【糧道】${supply.desc}${supply.moralePenalty > 0? ` 全軍士氣 -${supply.moralePenalty}。`: ''}`);
+  if (chencangReady) setChencangReady(false);
+
+  const hasMuniu = (playerEcon.troopPool['t3_muniuliuma'] || 0) >= 2000;
+  let stamCost = 8 + (bypass? 25: 0);
+  if (weather === 'winter') stamCost = Math.round(stamCost * 1.5);
+  if (hasMuniu) stamCost = Math.round(stamCost * 0.6);
+  const genIdSet = new Set(gens.map((g) => g.id));
+  const assignmentByGen = new Map(assignments.map((a) => [a.generalId, a]));
+  const detail = assignments
+  .map((a) => {
+  const g = gens.find((x) => x.id === a.generalId);
+  return `${g?.name}帶${formatTroopsWithUnit(a.troops)}${UNIT_MAP[a.unitId]?.name}`;
+  })
+  .join('、');
+  pushLog(`【進攻${targetNode.name}】${detail}，總兵力 ${formatTroopsWithUnit(totalTroops)}。`);
+  setMarchGenIds((prev) => prev.filter((id) =>!genIdSet.has(id)));
+
+  if (config.mode === 'battle_royale') {
+  const categories = assignments.map((a) => UNIT_MAP[a.unitId]?.category);
+  let sec = categories.every((c) => c === 'cavalry')
+  ? 15
+  : categories.some((c) => c === 'siege')
+  ? 35
+  : 20;
+  if (formation === 'changshe') sec = Math.round(sec * 0.7);
+  if (bypass && gens.some((g) => g.id === 'dengai')) sec = Math.round(sec * 0.5);
+  const now = Date.now();
+  const marchId = `m_${now}`;
+  setGenerals((prev) =>
+  prev.map((g) => {
+  if (!genIdSet.has(g.id)) return g;
+  const a = assignmentByGen.get(g.id)!;
+  return {
+  ...g,
+  stamina: Math.max(0, g.stamina - stamCost),
+  transfer: {
+  fromCityId: originNode.id,
+  toCityId: targetNode.id,
+  path: [originNode.id, targetNode.id],
+  arriveAtMs: now + sec * 1000,
+  unitId: a.unitId,
+  troops: a.troops,
+  },
+  };
+  })
+  );
+  const first = assignments[0];
+  setMarches((prev) => [
+  ...prev,
+  {
+  id: marchId,
+  fromNodeId: originNode.id,
+  toNodeId: targetNode.id,
+  owner: playerFaction,
+  generalIds: gens.map((g) => g.id),
+  unitId: first.unitId,
+  troops: totalTroops,
+  formation,
+  startTimeMs: now,
+  arriveTimeMs: now + sec * 1000,
+  bypassPass: bypass,
+  distance: 1,
+  supplyCut:!supply.ok,
+  assignments: assignments.map((a) => ({...a, formation})),
+  },
+  ]);
+  broadcastWs({
+  type: 'march',
+  id: marchId,
+  fromNodeId: originNode.id,
+  toNodeId: targetNode.id,
+  owner: playerFaction,
+  generalIds: gens.map((g) => g.id),
+  unitId: first.unitId,
+  troops: totalTroops,
+  formation,
+  assignments,
+  startTimeMs: now,
+  arriveTimeMs: now + sec * 1000,
+  });
+  playSound('march');
+  pushLog(`【出征】${detail}，開赴 ${targetNode.name}（預計 ${sec} 秒抵達，抵達後照選擇的部隊開戰）。`);
+  } else {
+  setGenerals((prev) =>
+  prev.map((g) =>
+  genIdSet.has(g.id)? {...g, stamina: Math.max(0, g.stamina - stamCost)}: g
+  )
+  );
+  const sides = quickEncirclementSides(nodes, targetNode.id, playerFaction, originNode.id);
+  triggerBattle(
+  targetNode,
+  playerFaction,
+  gens.map((g) => g.id),
+  assignments[0].unitId,
+  totalTroops,
+  formation,
+  true,
+  false,
+  originNode.id,
+  sides,
+  supply.moralePenalty,
+  assignments.map((a) => ({...a, formation}))
+  );
+  }
   };
 
   const handleLaunchMarch = (targetNode: MapNode) => {
@@ -2539,6 +2742,9 @@ export function App() {
           <button className="btn-secondary btn-sm" onClick={() => { playSound('click'); setShowTutorial(true); }}>
             📖 教學
           </button>
+          <button className="btn-secondary btn-sm" onClick={() => { playSound('click'); setShowHowTo(true); }}>
+            ❓ 怎麼玩
+          </button>
           <button className="btn-secondary btn-sm" onClick={() => openSaveLoad('save')}>
             💾 存檔
           </button>
@@ -2593,7 +2799,10 @@ export function App() {
                   'yulin',
                   false,
                   true,
-                  incomingAlert.fromNodeId
+                  incomingAlert.fromNodeId,
+                  undefined,
+                  0,
+                  incomingAlert.attackerAssignments
                 );
               }
               setIncomingAlert(null);
@@ -2710,7 +2919,7 @@ export function App() {
                         <div className="form-compact">
                           <div>
                             <div className="section-label">
-                              出征武將（可多選，最多 5 位；兵力在隊伍裡平分）
+                              調兵武將（進攻敵城請按下方「我要進攻」，逐將選兵種兵力）
                             </div>
                             <div className="btn-wrap">
                               {ownedPlayerGenerals.map((g) => {
@@ -2836,7 +3045,11 @@ export function App() {
                               <button
                                 key={nb.id}
                                 className={nb.owner === playerFaction ? 'btn-secondary btn-sm' : 'btn-danger btn-sm'}
-                                onClick={() => handleLaunchMarch(nb)}
+                                onClick={() =>
+                                  nb.owner === playerFaction
+                                    ? handleLaunchMarch(nb)
+                                    : setAttackSetup({ originId: selectedNode.id, targetId: nb.id })
+                                }
                                 title={
                                   nb.owner === playerFaction
                                     ? '調兵到友城'
@@ -2845,7 +3058,7 @@ export function App() {
                                     : '單面進攻'
                                 }
                               >
-                                {nb.owner === playerFaction ? '調兵→' : '進攻→'} {nb.name} (
+                                {nb.owner === playerFaction ? '調兵→' : '我要進攻'} {nb.name} (
                                 {FACTION_META[nb.owner].name})
                                 {nb.owner !== playerFaction ? (sides >= 2 ? `（圍攻 ${sides} 面・傷害×${Math.min(1.3, 1 + 0.1 * (sides - 1)).toFixed(1)}・守軍士氣-${5 * (sides - 1)}${sides >= 3 ? '・無路可退' : ''}）` : '（單面進攻）') : ''}
                               </button>
@@ -2859,7 +3072,27 @@ export function App() {
                       <button className="btn-secondary btn-sm" onClick={() => handleDomestic('scout')}>
                         偵察敵城（耗 1 政令）
                       </button>
-                      <span className="hint-text">請先點擊己方相鄰城池發起進攻。</span>
+                      {selectedNode.neighbors
+                        .map((id) => nodes.find((n) => n.id === id))
+                        .filter((n) => n && n.owner === playerFaction)
+                        .map((origin) => (
+                          <button
+                            key={origin!.id}
+                            className="btn-danger btn-sm"
+                            onClick={() =>
+                              setAttackSetup({ originId: origin!.id, targetId: selectedNode.id })
+                            }
+                          >
+                            我要進攻{selectedNode.name}（從{origin!.name}出發）
+                          </button>
+                        ))}
+                      {selectedNode.neighbors.every(
+                        (id) => nodes.find((n) => n.id === id)?.owner !== playerFaction
+                      ) && (
+                        <span className="hint-text">
+                          旁邊沒有我方城池，先打下相鄰據點才能進攻{selectedNode.name}。
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3298,6 +3531,27 @@ export function App() {
       {/* 第四輪：教學／存檔／戰績視窗 */}
       {replaySteps && <ReplayViewer steps={replaySteps} onClose={() => setReplaySteps(null)} />}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
+      {showHowTo && <HowToPlayModal onClose={() => setShowHowTo(false)} />}
+      {attackSetup &&
+        (() => {
+          const origin = nodes.find((n) => n.id === attackSetup.originId);
+          const target = nodes.find((n) => n.id === attackSetup.targetId);
+          if (!origin || !target) return null;
+          return (
+            <AttackSetupModal
+              origin={origin}
+              target={target}
+              generals={ownedPlayerGenerals}
+              nodes={nodes}
+              troopPool={playerEcon.troopPool}
+              initialFormation={marchFormation}
+              onCancel={() => setAttackSetup(null)}
+              onConfirm={(assignments, formation, bypass) =>
+                handleLaunchAttack(origin, target, assignments, formation, bypass)
+              }
+            />
+          );
+        })()}
       {saveLoadMode && (
         <SaveLoadModal
           mode={saveLoadMode}

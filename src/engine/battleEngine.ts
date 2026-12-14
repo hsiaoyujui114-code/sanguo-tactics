@@ -21,6 +21,7 @@ import {
   calculatePhysicalDamage,
   calculateStratagemChance,
   getEffectiveStats,
+  getFormationAttackMult,
   getFormationDefenseMult,
   getMoraleDefenseFactor,
   getReachableTiles,
@@ -265,6 +266,8 @@ export function createBattleState(params: {
     terrain,
     elevation,
     sallyUsed: false,
+    lastAllOutAttackTurn: {}, // 第十輪全體攻擊冷卻紀錄
+    lastPartialAttackTurn: {}, // 第十輪部分攻擊冷卻紀錄
     windDirection: params.weather === 'wind' ? 'east' : params.node.battlefieldTheme === 'river' ? 'west' : 'calm',
     isNaval: params.node.battlefieldTheme === 'river' || params.node.type === 'ferry',
     encirclementSides,
@@ -1735,6 +1738,521 @@ export function trySallyOut(prev: BattleState): BattleState {
   return state;
 }
 
+// ===== 第十輪：全體攻擊（全軍總攻）與部分攻擊（勾選合擊）=====
+// Alan 2026-12-14：戰鬥畫面要有全體攻擊，也要有部分攻擊。
+// 判定依自己的人物（每位參戰武將的武力／統率／兵力／體力／士氣）與陣容
+// （陣型相剋、參戰人數、兵種組成）算攻擊力；敵方防禦依敵將統率／兵力／
+// 陣型／地形高低／城牆判定。公式全部寫在預覽與「怎麼玩」裡，數字透明。
+//
+// 兩者差別（Muse 定的數值，Alan 可再調）：
+// - 全體攻擊：全部可參戰武將一起上（至少 2 位），每將耗體力 12、士氣 -5，
+// 每方冷卻 3 回合；傷害池係數 0.36，單一敵隊最多損失目前兵力 25%。
+// - 部分攻擊：勾選 2 位以上、但不是全部可參戰武將，每將耗體力 8、士氣 -3，
+// 每方每回合限 1 次（下回合可再用）；傷害池係數 0.30，單隊上限 20%。
+// 未參戰武將本回合還能照常移動／攻擊／放計謀。
+// 兩者參戰單位本回合都視為已行動；敵軍會反擊（全體反擊上限 15%、部分 12%），
+// 合擊不會一擊打死任何一隊（傷害永遠小於目標目前兵力）。
+
+export type CombinedAttackMode = 'all' | 'partial';
+
+export const COMBINED_ATTACK_RULES: Record<
+CombinedAttackMode,
+{
+name: string;
+staminaCost: number;
+moraleCost: number;
+cooldownRounds: number; // 全體：隔幾回合才能再用；部分：1 = 每回合限 1 次
+poolFactor: number;
+targetCapRatio: number;
+counterFactor: number;
+counterCapRatio: number;
+gateFactor: number;
+}
+> = {
+all: {
+name: '全體攻擊',
+staminaCost: 12,
+moraleCost: 5,
+cooldownRounds: 3,
+poolFactor: 0.36,
+targetCapRatio: 0.25,
+counterFactor: 0.24,
+counterCapRatio: 0.15,
+gateFactor: 0.4,
+},
+partial: {
+name: '部分攻擊',
+staminaCost: 8,
+moraleCost: 3,
+cooldownRounds: 1,
+poolFactor: 0.3,
+targetCapRatio: 0.2,
+counterFactor: 0.2,
+counterCapRatio: 0.12,
+gateFactor: 0.3,
+},
+};
+
+export interface CombinedAttackParticipant {
+unitId: string;
+generalName: string;
+unitName: string;
+formationName: string;
+troops: number;
+wu: number;
+tong: number;
+stamina: number;
+morale: number;
+attackPoints: number;
+}
+
+export interface CombinedAttackTarget {
+unitId: string;
+generalName: string;
+unitName: string;
+formationName: string;
+troops: number;
+tong: number;
+defensePoints: number;
+estimatedDamage: number;
+estimatedPct: number;
+}
+
+export interface CombinedAttackPreview {
+mode: CombinedAttackMode;
+side: 'attacker' | 'defender';
+canUse: boolean;
+reasons: string[]; // 不能用的原因（可多個）
+cooldownRemaining: number; // 還要等幾回合（0 = 現在可用）
+eligibleCount: number; // 本方可參戰武將總數
+participants: CombinedAttackParticipant[];
+excluded: { generalName: string; reason: string}[];
+targets: CombinedAttackTarget[];
+attackScore: number;
+defenseScore: number;
+counterScore: number;
+formationMult: number;
+formationLabel: string; // 優勢／平手／劣勢（加權平均）
+compositionMult: number;
+compositionNote: string;
+elevationMult: number;
+encirclementMult: number;
+siegeDefenseMult: number;
+estimatedTotalDamage: number;
+estimatedCounterDamage: number;
+gateDamage: number;
+wallDamage: number;
+staminaCost: number;
+moraleCost: number;
+formulaLines: string[];
+}
+
+function combinedStaminaFactor(unit: BattleUnit): number {
+const pct = unit.maxStamina > 0? unit.stamina / unit.maxStamina: 0;
+if (pct >= 0.8) return 1.05;
+if (pct >= 0.4) return 0.9;
+return 0.7;
+}
+
+function combinedMoraleFactor(unit: BattleUnit): number {
+if (unit.morale >= 80) return 1.1;
+if (unit.morale >= 50) return 1.0;
+if (unit.morale >= 30) return 0.9;
+return 0.8;
+}
+
+/** 每位武將的攻擊點：兵力 × 兵種攻擊 ×（武力＋統率）× 體力 × 士氣 × 陣型 × 水戰。 */
+function combinedAttackPoints(state: BattleState, unit: BattleUnit): number {
+const def = UNIT_MAP[unit.unitId];
+if (!def) return 0;
+const stats = getEffectiveStats(unit, state.units);
+const terrain = state.terrain[unit.y]?.[unit.x];
+let naval = 1;
+if (state.isNaval || terrain === 'water') {
+naval = def.category === 'navy'? 1.15: terrain === 'water'? 0.85: 1;
+}
+return (
+(unit.troops / 1000) *
+def.atk *
+((50 + stats.wu * 0.3 + stats.tong * 0.2) / 100) *
+combinedStaminaFactor(unit) *
+combinedMoraleFactor(unit) *
+getFormationAttackMult(unit.formation, def.category, unit.equipment.book === 'sunzi', false) *
+naval
+);
+}
+
+/** 每位敵將的防禦點：兵力 × 兵種防禦 × 統率 × 地形 × 陣型 × 士氣 × 水戰。 */
+function combinedDefensePoints(state: BattleState, unit: BattleUnit): number {
+const def = UNIT_MAP[unit.unitId];
+if (!def) return 0;
+const stats = getEffectiveStats(unit, state.units);
+const terrain = state.terrain[unit.y]?.[unit.x]?? 'plain';
+let terrainBonus = TERRAIN_INFO[terrain].defBonus;
+if (terrain === 'water' && def.category === 'navy') terrainBonus = 0.3;
+let naval = 1;
+if ((state.isNaval || terrain === 'water') && def.category === 'navy') naval = 1.1;
+return (
+(unit.troops / 1000) *
+def.def *
+((50 + stats.tong * 0.5) / 100) *
+(1 + terrainBonus) *
+getFormationDefenseMult(unit.formation, def.category, unit.equipment.book === 'sunzi') *
+getMoraleDefenseFactor(unit) *
+naval
+);
+}
+
+function combinedEligibility(
+state: BattleState,
+side: 'attacker' | 'defender',
+staminaCost: number
+): { eligible: BattleUnit[]; excluded: { generalName: string; reason: string}[]} {
+const eligible: BattleUnit[] = [];
+const excluded: { generalName: string; reason: string}[] = [];
+for (const u of state.units) {
+if (u.side!== side || u.troops <= 0) continue;
+const def = UNIT_MAP[u.unitId];
+if (def?.noAttack) excluded.push({ generalName: u.generalName, reason: '補給單位不能攻擊'});
+else if (u.acted) excluded.push({ generalName: u.generalName, reason: '本回合已行動'});
+else if (u.status.confusedTurns > 0) excluded.push({ generalName: u.generalName, reason: '混亂中'});
+else if (u.stamina < staminaCost)
+excluded.push({ generalName: u.generalName, reason: `體力不足（需 ${staminaCost}，剩 ${u.stamina}）`});
+else eligible.push(u);
+}
+return { eligible, excluded};
+}
+
+/**
+* 合擊預覽（不改狀態）：參戰人物、攻擊力、敵方防禦力、陣剋、預估傷害全算好，
+* 玩家看懂判定再按；AI 決策也讀同一份預覽，不另寫一套黑箱公式。
+* 部分攻擊要傳 selectedUnitIds（勾選的武將 unit id）。
+*/
+export function previewCombinedAttack(
+state: BattleState,
+side: 'attacker' | 'defender',
+mode: CombinedAttackMode,
+selectedUnitIds?: string[]
+): CombinedAttackPreview {
+const rules = COMBINED_ATTACK_RULES[mode];
+const reasons: string[] = [];
+if (state.finished) reasons.push('戰鬥已結束');
+if (state.duel) reasons.push('單挑進行中，先打完單挑');
+if (state.activeSide!== side) reasons.push('現在不是我方回合');
+
+const lastTurn =
+mode === 'all'
+? state.lastAllOutAttackTurn?.[side]
+: state.lastPartialAttackTurn?.[side];
+const cooldownRemaining =
+lastTurn === undefined? 0: Math.max(0, rules.cooldownRounds - (state.turn - lastTurn));
+if (cooldownRemaining > 0) {
+reasons.push(
+mode === 'all'
+? `全體攻擊冷卻中，還要等 ${cooldownRemaining} 回合`
+: '部分攻擊本回合已用過，下回合可再用'
+);
+}
+
+const { eligible, excluded} = combinedEligibility(state, side, rules.staminaCost);
+let chosen: BattleUnit[] = [];
+if (mode === 'all') {
+chosen = eligible;
+if (eligible.length < 2) reasons.push(`全體攻擊需要至少 2 位可參戰武將（現在 ${eligible.length} 位）`);
+} else {
+const picked = new Set(selectedUnitIds?? []);
+chosen = eligible.filter((u) => picked.has(u.id));
+if (eligible.length < 3)
+reasons.push(`部分攻擊需要至少 3 位可參戰武將才能勾一部分（現在 ${eligible.length} 位，請用全體攻擊或普攻）`);
+if (chosen.length < 2) reasons.push(`部分攻擊要勾選至少 2 位武將（現在勾了 ${chosen.length} 位）`);
+if (eligible.length >= 2 && chosen.length >= eligible.length)
+reasons.push('勾滿全部武將就是全體攻擊，請改按「全體攻擊」或少勾一位');
+}
+
+const targetsRaw = state.units.filter(
+(u) => u.side!== side && u.troops > 0 &&!u.status.hidden
+);
+if (targetsRaw.length === 0) reasons.push('沒有看得到的敵軍可以打（伏兵未現身不算）');
+
+const participants: CombinedAttackParticipant[] = chosen.map((u) => {
+const stats = getEffectiveStats(u, state.units);
+return {
+unitId: u.id,
+generalName: u.generalName,
+unitName: UNIT_MAP[u.unitId]?.name?? u.unitId,
+formationName: FORMATIONS[u.formation].name,
+troops: u.troops,
+wu: stats.wu,
+tong: stats.tong,
+stamina: u.stamina,
+morale: u.morale,
+attackPoints: Math.round(combinedAttackPoints(state, u)),
+};
+});
+const attackScore = participants.reduce((s, p) => s + p.attackPoints, 0);
+
+// 敵方防禦：逐將防禦點加總；守方在城裡（城門未破）再 ×1.15 城防
+const siegeDefenseMult =
+side === 'attacker' && state.isSiege && state.gateHp > 0? 1.15: 1;
+const targetDefense = targetsRaw.map((u) => combinedDefensePoints(state, u));
+const defenseScore = Math.round(
+targetDefense.reduce((s, v) => s + v, 0) * siegeDefenseMult
+);
+const counterScore = Math.round(
+targetsRaw.reduce((s, u) => s + combinedAttackPoints(state, u), 0)
+);
+
+// 陣剋：參戰陣型對敵方陣型逐對加權（權重＝雙方兵力），不是只看主將
+let formationMult = 1;
+if (chosen.length > 0 && targetsRaw.length > 0) {
+let wSum = 0;
+let mSum = 0;
+for (const a of chosen) {
+for (const d of targetsRaw) {
+const w = a.troops * d.troops;
+wSum += w;
+mSum += w * formationMatchup(a.formation, d.formation).atkMult;
+}
+}
+formationMult = wSum > 0? mSum / wSum: 1;
+}
+const formationLabel =
+formationMult > 1.02? '優勢': formationMult < 0.98? '劣勢': '平手';
+
+// 兵種組成：步／騎／弓／水／攻城混編互相掩護，每多一種 +4%，上限 +12%
+const categories = new Set(chosen.map((u) => UNIT_MAP[u.unitId]?.category).filter(Boolean));
+const compositionMult = 1 + Math.min(0.12, Math.max(0, categories.size - 1) * 0.04);
+const compositionNote =
+categories.size <= 1
+? '單一兵種，無混編加成'
+: `${categories.size} 種兵種混編，攻擊 ×${compositionMult.toFixed(2)}`;
+
+// 高低：參戰平均高度 vs 敵軍平均高度，每差 1 級 ±5%，上限 ±10%
+const avgElev = (units: BattleUnit[]) =>
+units.length === 0
+? 1
+: units.reduce((s, u) => s + (state.elevation?.[u.y]?.[u.x]?? 1), 0) / units.length;
+const elevDiff = avgElev(chosen) - avgElev(targetsRaw);
+const elevationMult = 1 + Math.max(-0.1, Math.min(0.1, elevDiff * 0.05));
+
+const encirclementMult =
+side === 'attacker' && (state.encirclementMult?? 1) > 1? state.encirclementMult: 1;
+
+const enemyTroops = targetsRaw.reduce((s, u) => s + u.troops, 0);
+const participantTroops = chosen.reduce((s, u) => s + u.troops, 0);
+const ratio =
+attackScore + defenseScore > 0? attackScore / (attackScore + defenseScore): 0.5;
+const damagePool = Math.min(
+enemyTroops * rules.targetCapRatio,
+enemyTroops * rules.poolFactor * ratio * formationMult * compositionMult * elevationMult * encirclementMult
+);
+
+const targets: CombinedAttackTarget[] = targetsRaw.map((u, i) => {
+const share = enemyTroops > 0? u.troops / enemyTroops: 0;
+const cap = Math.floor(u.troops * rules.targetCapRatio);
+let est = Math.min(cap, Math.round(damagePool * share));
+if (est < 1 && u.troops > 1 && damagePool > 0) est = 1;
+if (est >= u.troops) est = u.troops - 1; // 合擊永遠不一擊打死整隊
+const stats = getEffectiveStats(u, state.units);
+return {
+unitId: u.id,
+generalName: u.generalName,
+unitName: UNIT_MAP[u.unitId]?.name?? u.unitId,
+formationName: FORMATIONS[u.formation].name,
+troops: u.troops,
+tong: stats.tong,
+defensePoints: Math.round(targetDefense[i]),
+estimatedDamage: Math.max(0, est),
+estimatedPct: u.troops > 0? Math.round((Math.max(0, est) / u.troops) * 100): 0,
+};
+});
+const estimatedTotalDamage = targets.reduce((s, t) => s + t.estimatedDamage, 0);
+
+const counterRatio =
+counterScore + attackScore > 0? counterScore / (counterScore + attackScore): 0.5;
+const counterPool = Math.min(
+participantTroops * rules.counterCapRatio,
+participantTroops * rules.counterFactor * counterRatio
+);
+const estimatedCounterDamage = chosen.reduce((s, u) => {
+const share = participantTroops > 0? u.troops / participantTroops: 0;
+const cap = Math.floor(u.troops * rules.counterCapRatio);
+let est = Math.min(cap, Math.round(counterPool * share));
+if (est >= u.troops) est = Math.max(0, u.troops - 1);
+return s + Math.max(0, est);
+}, 0);
+
+const gateDamage =
+side === 'attacker' && state.isSiege && state.gateHp > 0
+? Math.min(state.gateHp, Math.round(damagePool * rules.gateFactor))
+: 0;
+const wallDamage =
+side === 'attacker' && state.isSiege && state.wallHp > 0
+? Math.min(state.wallHp, Math.round(gateDamage * 0.25) + (state.gateHp <= 0? Math.round(damagePool * rules.gateFactor * 0.5): 0))
+: 0;
+
+const formulaLines = [
+`每將攻擊點＝兵力÷1000 × 兵種攻擊 ×（50＋武力×0.3＋統率×0.2）÷100 × 體力係數 × 士氣係數 × 陣型攻擊`,
+`每敵防禦點＝兵力÷1000 × 兵種防禦 ×（50＋統率×0.5）÷100 × 地形防禦 × 陣型防禦${siegeDefenseMult > 1? '，守軍在城裡再 ×1.15 城防': ''}`,
+`總傷害池＝敵軍總兵力 × ${rules.poolFactor} × 攻擊÷（攻擊＋防禦）× 陣剋 ×${formationMult.toFixed(2)} × 混編 ×${compositionMult.toFixed(2)} × 高低 ×${elevationMult.toFixed(2)}${encirclementMult > 1? ` × 圍攻 ×${encirclementMult.toFixed(1)}`: ''}，按敵隊兵力比例分攤`,
+`單一敵隊最多損失目前兵力 ${Math.round(rules.targetCapRatio * 100)}%，不會一擊打死整隊；敵軍反擊最多打掉參戰隊 ${Math.round(rules.counterCapRatio * 100)}%`,
+mode === 'all'
+? `限制：全部可參戰武將一起上，每將耗體力 ${rules.staminaCost}、士氣 -${rules.moraleCost}，本回合視為已行動，每方冷卻 ${rules.cooldownRounds} 回合`
+: `限制：勾選 2 位以上但不是全部，每將耗體力 ${rules.staminaCost}、士氣 -${rules.moraleCost}，參戰者本回合視為已行動，未參戰者還能行動，每方每回合限 1 次`,
+];
+
+return {
+mode,
+side,
+canUse: reasons.length === 0,
+reasons,
+cooldownRemaining,
+eligibleCount: eligible.length,
+participants,
+excluded,
+targets,
+attackScore,
+defenseScore,
+counterScore,
+formationMult,
+formationLabel,
+compositionMult,
+compositionNote,
+elevationMult,
+encirclementMult,
+siegeDefenseMult,
+estimatedTotalDamage,
+estimatedCounterDamage,
+gateDamage,
+wallDamage,
+staminaCost: rules.staminaCost,
+moraleCost: rules.moraleCost,
+formulaLines,
+};
+}
+
+/** 全體攻擊預覽（previewCombinedAttack 的 all 模式）。 */
+export function previewAllOutAttack(
+state: BattleState,
+side: 'attacker' | 'defender'
+): CombinedAttackPreview {
+return previewCombinedAttack(state, side, 'all');
+}
+
+/** 部分攻擊預覽：selectedUnitIds 是玩家勾選的武將 unit id。 */
+export function previewPartialAttack(
+state: BattleState,
+side: 'attacker' | 'defender',
+selectedUnitIds: string[]
+): CombinedAttackPreview {
+return previewCombinedAttack(state, side, 'partial', selectedUnitIds);
+}
+
+/**
+* 施放合擊：逐將貢獻、逐敵傷害、敵軍反擊、城門城牆傷害全部寫進戰報。
+* 預覽不能用（冷卻／人數／勾選不合／不是我方回合）就原樣回傳，不偷偷結算。
+*/
+export function executeCombinedAttack(
+prev: BattleState,
+side: 'attacker' | 'defender',
+mode: CombinedAttackMode,
+selectedUnitIds?: string[]
+): BattleState {
+const preview = previewCombinedAttack(prev, side, mode, selectedUnitIds);
+if (!preview.canUse) return prev;
+const rules = COMBINED_ATTACK_RULES[mode];
+const state: BattleState = structuredClone(prev);
+const sideName = side === 'attacker'? '攻方': '守方';
+const participantIds = new Set(preview.participants.map((p) => p.unitId));
+
+state.logs.push(
+`【${rules.name}】${sideName} ${preview.participants.map((p) => p.generalName).join('、')} 一起出擊！攻擊力 ${preview.attackScore} vs 敵方防禦力 ${preview.defenseScore}，陣剋${preview.formationLabel}（×${preview.formationMult.toFixed(2)}），${preview.compositionNote}。`
+);
+for (const p of preview.participants) {
+state.logs.push(
+`【${rules.name}・參戰】${p.generalName}（${p.unitName}・${p.formationName}）武 ${p.wu}／統 ${p.tong}／兵 ${p.troops}，貢獻攻擊點 ${p.attackPoints}。`
+);
+}
+
+let totalDealt = 0;
+for (const t of preview.targets) {
+const target = state.units.find((u) => u.id === t.unitId);
+if (!target || target.troops <= 0) continue;
+const dealt = applyTroopDamage(target, t.estimatedDamage, state.logs);
+totalDealt += dealt;
+if (dealt > 0) changeMorale(target, -8, state.units);
+state.logs.push(
+`【${rules.name}・命中】${t.generalName}（${t.unitName}・${t.formationName}）防禦點 ${t.defensePoints}，損失 ${dealt} 兵（剩 ${Math.max(0, target.troops)}），士氣 -8。`
+);
+}
+
+if (preview.gateDamage > 0 || preview.wallDamage > 0) {
+state.gateHp = Math.max(0, state.gateHp - preview.gateDamage);
+state.wallHp = Math.max(0, state.wallHp - preview.wallDamage);
+state.logs.push(
+`【${rules.name}・攻城】城門 -${preview.gateDamage}（剩 ${state.gateHp}），城牆 -${preview.wallDamage}（剩 ${state.wallHp}）。`
+);
+}
+
+// 敵軍反擊：依敵方攻擊點 vs 我方攻擊力判定，分攤到參戰隊伍
+const participantTroops = preview.participants.reduce((s, p) => s + p.troops, 0);
+const counterRatio =
+preview.counterScore + preview.attackScore > 0
+? preview.counterScore / (preview.counterScore + preview.attackScore)
+: 0.5;
+const counterPool = Math.min(
+participantTroops * rules.counterCapRatio,
+participantTroops * rules.counterFactor * counterRatio
+);
+let totalCounter = 0;
+for (const p of preview.participants) {
+const unit = state.units.find((u) => u.id === p.unitId);
+if (!unit || unit.troops <= 0) continue;
+const share = participantTroops > 0? p.troops / participantTroops: 0;
+const cap = Math.floor(unit.troops * rules.counterCapRatio);
+let est = Math.min(cap, Math.round(counterPool * share));
+if (est >= unit.troops) est = Math.max(0, unit.troops - 1);
+const dealt = applyTroopDamage(unit, Math.max(0, est), state.logs);
+totalCounter += dealt;
+if (dealt > 0) changeMorale(unit, -3, state.units);
+state.logs.push(
+`【${rules.name}・反擊】敵軍反擊 ${p.generalName}，損失 ${dealt} 兵（剩 ${Math.max(0, unit.troops)}）。`
+);
+}
+
+for (const unit of state.units) {
+if (!participantIds.has(unit.id)) continue;
+unit.stamina = Math.max(0, unit.stamina - rules.staminaCost);
+changeMorale(unit, -rules.moraleCost, state.units);
+unit.acted = true;
+unit.moved = true;
+}
+if (mode === 'all') {
+state.lastAllOutAttackTurn = {...(state.lastAllOutAttackTurn?? {}), [side]: state.turn};
+} else {
+state.lastPartialAttackTurn = {...(state.lastPartialAttackTurn?? {}), [side]: state.turn};
+}
+state.logs.push(
+`【${rules.name}・結算】共造成 ${totalDealt} 傷，敵軍反擊共 ${totalCounter} 傷；參戰武將耗體力 ${rules.staminaCost}、士氣 -${rules.moraleCost}，本回合已行動${mode === 'partial'? '，未參戰武將還能行動': ''}。`
+);
+return checkBattleFinished(state);
+}
+
+export function executeAllOutAttack(
+prev: BattleState,
+side: 'attacker' | 'defender'
+): BattleState {
+return executeCombinedAttack(prev, side, 'all');
+}
+
+export function executePartialAttack(
+prev: BattleState,
+side: 'attacker' | 'defender',
+selectedUnitIds: string[]
+): BattleState {
+return executeCombinedAttack(prev, side, 'partial', selectedUnitIds);
+}
+
 export function runAiBattleTurn(prev: BattleState): BattleState {
   let state: BattleState = structuredClone(prev);
   const side = state.activeSide;
@@ -1778,6 +2296,33 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
   if (side === 'defender') {
     const sallied = trySallyOut(state);
     if (sallied !== state) state = sallied;
+  }
+
+  // 第十輪：AI 也會合擊——第 2 回合起，攻擊力不輸敵方防禦就全體攻擊；
+  // 全體冷卻中且有 4 位以上可參戰時，挑攻擊點最高 2 位打部分攻擊。
+  // 判定讀同一份 previewCombinedAttack，防禦判定與玩家完全一致。
+  if (state.turn >= 2 && !state.finished) {
+    const allPreview = previewCombinedAttack(state, side, 'all');
+    if (allPreview.canUse && allPreview.participants.length >= 2 && allPreview.attackScore >= allPreview.defenseScore * 0.95) {
+      state.logs.push(`【AI 全體攻擊】${side === 'attacker' ? '攻方' : '守方'}全軍總攻！`);
+      state = executeCombinedAttack(state, side, 'all');
+      if (state.finished) return state;
+      if (!(state.isAutoAttacker && state.isAutoDefender)) return endBattleSideTurn(state);
+      return state;
+    }
+    if (allPreview.eligibleCount >= 4) {
+      const top2 = [...allPreview.participants]
+        .sort((a, b) => b.attackPoints - a.attackPoints)
+        .slice(0, 2)
+        .map((p) => p.unitId);
+      const partialPreview = previewCombinedAttack(state, side, 'partial', top2);
+      if (partialPreview.canUse && partialPreview.attackScore >= partialPreview.defenseScore * 0.55) {
+        state.logs.push(`【AI 部分攻擊】${partialPreview.participants.map((p) => p.generalName).join('、')} 合擊！`);
+        state = executeCombinedAttack(state, side, 'partial', top2);
+        if (state.finished) return state;
+        // 部分攻擊後未參戰單位照常行動，不直接結束回合
+      }
+    }
   }
 
   const aiUnits = state.units.filter((u) => u.side === side && u.troops > 0 && !u.acted);
