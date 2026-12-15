@@ -1,19 +1,23 @@
-// 開局兵力保證（Alan 2026-12-15）：「一開始我方的軍隊要至少一個城超過五萬」。
-// 規則：開局我方至少一座城守軍 > 50000。作法是把我方守軍最多的城
-// （同兵力時優先首都／名城）補到 55000；本來就超過五萬就不動。
+// 開局兵力保證（Alan 2026-12-15）：「一開始我方的軍隊要至少一個城超過五萬」，
+// 後補充「我是想要可以進攻五萬人，守城也要人」——派五萬出去進攻後，
+// 城裡還要留得下守軍，不能派完變空城。所以主城補到 90000：
+// 派 6 萬進攻還留 3 萬守城（派 5 萬留 4 萬）。作法是把我方守軍最多的城
+// （同兵力時優先首都／名城）補到 90000；本來就超過 9 萬就不動。
 // 帳本一致：補進城裡的每一種兵，同數量也補進我方總兵池，
 // 進攻選擇的上限（城守軍／總兵池取小）才派得出去，不是只改顯示數字。
-// 防禦預案上限（defensePreset.maxTroops，預設 50000）同步拉到至少 55000，
-// 守城戰才真的出得了這 5.5 萬，不會被預案上限截掉。
+// 防禦預案上限（defensePreset.maxTroops，預設 50000）同步拉到至少 90000，
+// 守城戰才真的出得了這 9 萬，不會被預案上限截掉。
 // AI 勢力不跟著調：Alan 只說我方；AI 首都 4 萬、名城 5.2 萬維持原平衡，
-// 我方主城 5.5 萬是開局優勢，但出兵仍受統兵上限／政令限制，不會直接碾壓。
+// 平衡影響：AI 不跟著調（首都 4 萬、名城 5.2 萬），我方主城 9 萬是明顯開局優勢，
+// 派 6 萬攻城勝算很高；但派出去的兵受統兵上限／政令／糧耗限制，城裡留守 3 萬，
+// AI 攻主城時守軍出戰上限同步拉到 9 萬不會被截。Alan 試玩覺得太強可再調低。
 // 我方開局零城時（例：群雄在標準／水戰／山地圖原本沒有城）：
-// 給一座中立城當主城（優先中型城，避開有皇帝的名城），再補到 55000。
+// 給一座中立城當主城（優先中型城，避開有皇帝的名城），再補到 90000。
 
 import type { FactionEconomy, FactionId, MapNode } from '../types/game';
 
-/** 我方主城開局守軍目標：55000（> 五萬，Alan 要求至少一城超過五萬）。 */
-export const PLAYER_STARTING_GARRISON_TARGET = 55000;
+/** 我方主城開局守軍目標：90000（派 6 萬進攻、留 3 萬守城）。 */
+export const PLAYER_STARTING_GARRISON_TARGET = 90000;
 
 export function garrisonSum(node: MapNode): number {
   return Object.values(node.garrisonTroops).reduce((s, c) => s + Math.max(0, c), 0);
@@ -41,7 +45,7 @@ export interface StartingGarrisonResult {
 }
 
 /**
- * 保證玩家勢力開局至少一座城守軍 > 50000（補到 55000）。
+ * 保證玩家勢力開局主城守軍 90000（派五萬進攻後還留得下守軍）。
  * 純函式：不改輸入物件，回傳新的 nodes／economies。
  * 呼叫時機：劇本／自創地圖套用完之後、正式開局之前，
  * 這樣快速遊戲、歷史戰役、劇情模式、大亂鬥都成立。
@@ -98,9 +102,9 @@ export function ensurePlayerStartingGarrison(
   if (addedTroops > 0) {
     const entries = Object.entries(nextGarrison).filter(([, c]) => c > 0);
     if (entries.length === 0) {
-      nextGarrison.t1_militia = 35000;
+      nextGarrison.t1_militia = 55000;
       nextGarrison.t1_short_bow = PLAYER_STARTING_GARRISON_TARGET - 35000;
-      addedByUnit.t1_militia = 35000;
+      addedByUnit.t1_militia = 55000;
       addedByUnit.t1_short_bow = PLAYER_STARTING_GARRISON_TARGET - 35000;
     } else {
       let allocated = 0;
@@ -126,7 +130,7 @@ export function ensurePlayerStartingGarrison(
           garrisonTroops: nextGarrison,
           defensePreset: {
             ...n.defensePreset,
-            // 守城出戰上限至少容得下整座城守軍，5.5 萬才真的守得了城。
+            // 守城出戰上限至少容得下整座城守軍，9 萬才真的守得了城。
             maxTroops: Math.max(n.defensePreset.maxTroops || 0, finalTotal),
           },
         }

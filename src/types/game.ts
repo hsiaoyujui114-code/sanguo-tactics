@@ -218,6 +218,8 @@ export interface MarchAssignment {
   unitId: string;
   troops: number;
   formation?: FormationId;
+  deputyGeneralId?: string; // 第十四輪副將
+  altUnitId?: string; // 第十四輪副兵裝（戰場可切換）
 }
 
 export interface MarchOrder {
@@ -274,7 +276,15 @@ export interface BattleUnit {
     noCounterTurns: number;   // 呂蒙奇襲
     immuneControlUsed: boolean; // 白毦兵
     diluUsed: boolean;        // 的盧
+    woundedTurns?: number; // 第十四輪負傷：攻防下降
+    aweTurns?: number; // 第十四輪威風：攻防上升、敵士氣受壓
   };
+  deputy?: { generalId: string; name: string; stats: GeneralStats }; // 第十四輪副將
+  altUnitId?: string; // 第十四輪副兵裝
+  extraMoveTiles?: number; // 第十四輪強行急行軍 +3
+  forcedMarchUsed?: boolean;
+  tacticCooldownTurns?: number; // 第十四輪兵種戰法冷卻
+  unitSwitchedTurn?: number;
   cooldowns: Record<string, number>;
   equippedStratagems: string[];
   equipment: { weapon?: string; horse?: string; book?: string };
@@ -329,6 +339,15 @@ export interface BattleState {
   stratagemHitsByGeneral: Record<string, number>; // 計謀命中計數（按施放武將 id），供雙軌升級任務軌計數
   duelWinsByGeneral: Record<string, number>; // 單挑勝計數（按獲勝武將 id），供雙軌升級任務軌計數
   originNodeId?: string; // 出征出發城 id：戰敗時生還者歸隊用（未出征／計謀突襲時為空）
+  // 第十四輪
+  fortifications?: Fortification[];
+  fireTiles?: { x: number; y: number; turns: number; side: 'attacker' | 'defender' }[];
+  fireShips?: { id: string; x: number; y: number; side: 'attacker' | 'defender'; turns: number }[];
+  tpEarned?: Partial<Record<'attacker' | 'defender', number>>;
+  techLevels?: Partial<Record<'attacker' | 'defender', Record<string, number>>>;
+  twoPlayerLocal?: boolean;
+  hasPort?: boolean;
+  supplyCutSides?: Partial<Record<'attacker' | 'defender', boolean>>;
   duel: DuelState | null;
   finished: boolean;
   winner: 'attacker' | 'defender' | 'draw' | null;
@@ -340,7 +359,10 @@ export interface BattleState {
   };
 }
 
-export type DuelMove = 'heavy' | 'defend' | 'ultimate' | 'trick';
+export type DuelMove = 'heavy' | 'defend' | 'counter' | 'ultimate' | 'trick';
+
+export type FortificationKind = 'camp' | 'arrowTower' | 'catapult' | 'drum' | 'earthwork' | 'fireball';
+export interface Fortification { id: string; kind: FortificationKind; side: 'attacker' | 'defender'; x: number; y: number; hp: number; maxHp: number; builtBy: string; }
 
 export interface DuelState {
   attackerUnitId: string;
@@ -355,6 +377,8 @@ export interface DuelState {
   defenderMaxHp: number;
   attackerStamina: number;
   defenderStamina: number;
+  attackerFightingSpirit?: number; // 第十四輪鬥志
+  defenderFightingSpirit?: number;
   attackerTrickUsed: boolean;
   defenderTrickUsed: boolean;
   attackerHasQinglong: boolean;
@@ -410,6 +434,8 @@ export interface FactionEconomy {
   eliminated: boolean;
   inventoryEquipment: string[];
   reputation?: number; // 第七輪名聲 0..100（背叛/處斬下降，聯姻/釋放上升）
+  tp?: number; // 第十四輪 TP（戰鬥/佔城賺取，研發科技）
+  techLevels?: Record<string, number>; // 第十四輪科技等級
   supplyReductionActive?: boolean; // 釜底抽薪 debuff turns
   supplyDebuffTurns?: number;
 }
@@ -454,4 +480,5 @@ export interface RoomConfig {
   useCustomMap?: boolean; // 第七輪自創地圖
   useCustomGeneral?: boolean; // 第七輪自創武將加入開局
   storyMode?: boolean; // 第十一輪劇情模式（開局對話選擇影響金糧名聲士氣）
+  twoPlayerLocal?: boolean; // 第十四輪雙人同機：2P 操作守方
 }

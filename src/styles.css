@@ -1946,3 +1946,11 @@ html[data-skip-animations='true'] .battle-anim-allout {
     width: 100%;
   }
 }
+
+/* 第十四輪 */
+.tile-fire{position:absolute;right:2px;top:2px;font-size:14px}
+.tile-fort{position:absolute;left:2px;bottom:2px;background:rgba(0,0,0,.65);color:#fde68a;font-size:10px;padding:1px 4px;border-radius:6px;z-index:2}
+.grid-tile{position:relative}
+.damage-float{position:absolute;right:-4px;top:-10px;color:#fca5a5;font-weight:800;font-size:12px;text-shadow:0 1px 2px #000;animation:dmgFloat .9s ease-out;z-index:3}
+.unit-token{position:relative;transition:transform .25s ease}
+@keyframes dmgFloat{from{transform:translateY(4px);opacity:1}to{transform:translateY(-10px);opacity:0}}

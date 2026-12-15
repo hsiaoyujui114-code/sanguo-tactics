@@ -1,3 +1,4 @@
+import { techAttackMult, techDefenseMult } from '../data/round14';
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
 import { getFormationCounterMult } from '../data/formations';
 import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
@@ -206,7 +207,7 @@ export function getUnitMoveRange(unit: BattleUnit): number {
 
   if (unit.status.slowedTurns > 0) move = Math.max(1, Math.floor(move * 0.5));
   if (unit.status.chainedTurns > 0) return 0;
-  return Math.max(1, move);
+  return Math.max(1, move + (unit.extraMoveTiles || 0)); // 第十四輪強行急行軍 +3
 }
 
 export function getUnitAttackRange(unit: BattleUnit, terrain: TerrainType): { min: number; max: number } {
@@ -471,6 +472,17 @@ export function calculatePhysicalDamage(
     raw *= 0.2;
   }
 
+  // 第十四輪：科技/副將/狀態/工事減傷
+  raw *= techAttackMult(state.techLevels?.[attacker.side], atkDef.category);
+  raw *= techDefenseMult(state.techLevels?.[defender.side]);
+  if (attacker.deputy) raw *= 1 + Math.min(0.15, (attacker.deputy.stats.wu + attacker.deputy.stats.tong) / 2000);
+  if ((attacker.status.woundedTurns || 0) > 0) raw *= 0.85;
+  if ((attacker.status.aweTurns || 0) > 0) raw *= 1.12;
+  if ((defender.status.woundedTurns || 0) > 0) raw *= 1.12;
+  if ((defender.status.aweTurns || 0) > 0) raw *= 0.9;
+  const fortOnDef = (state.fortifications || []).find((f) => f.hp > 0 && f.side === defender.side && f.x === defender.x && f.y === defender.y);
+  if (fortOnDef?.kind === 'camp') raw *= 0.7;
+  if (fortOnDef?.kind === 'earthwork') raw *= 0.6;
   const cap = Math.max(Math.round(defender.troops * 0.35), Math.min(defender.troops, 600)); // 2400 兵上限 840，殘兵 ≤600 可被收尾
   return { damage: Math.max(1, Math.min(Math.round(raw), cap)), isCrit };
 }

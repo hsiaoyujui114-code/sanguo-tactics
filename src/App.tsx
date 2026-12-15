@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
 import { HowToPlayModal } from './components/HowToPlayModal';
-import { buildCityDefenders, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { buildCityDefenders, findAttackPath, reachableAttackOrigins, reachableAttackTargets, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
 import { ensurePlayerStartingGarrison } from './utils/startingGarrison';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
@@ -24,6 +24,7 @@ import { BUILDINGS, SCENARIOS } from './data/round7';
 import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, mergeAchievementProgress, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
 import { STORY_CHAPTERS, SIEGE_ENGINES, SEASON_NAMES } from './data/round11';
+import { TECHS, techCost } from './data/round14';
 import { applyStoryChoice, seasonForTurn, seasonEffects, hardAiBattleDecision } from './utils/round11';
 import { loadUiSettings, applyUiSettings } from './utils/uiSettings';
 import { addLocalScore } from './utils/leaderboard';
@@ -391,6 +392,7 @@ export function App() {
         eliminated: false,
         inventoryEquipment: [],
         reputation: 70,
+        tp: 100, techLevels: {}, // 第十四輪 TP/科技
       };
       // 第七輪難度：AI 開局兵池按難度縮放
       if (f !== cfg.playerFaction) {
@@ -450,15 +452,18 @@ export function App() {
         finalGens = [...finalGens.filter((g) => g.id !== gen.id), gen];
       }
     }
-    // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 5.5 萬，
+    // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 9 萬，
     // 補的兵同兵種進總兵池）。劇本／自創地圖套用完才做，快速／戰役／劇情／大亂鬥都成立。
     const starting = ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction);
     finalNodes = starting.nodes;
     finalEcon = starting.economies as typeof initEcon;
     if (starting.cityId) {
-      // 我方武將若沒落點（例：群雄開局原本零城），駐進主城，才出得了兵。
+      // 第十三輪：非劇本開局我方武將全駐主城（守軍 9 萬那座）。
+      // 舊版駐在地圖順序第一座我方城（蜀漢是漢中 2.3 萬），主城成都
+      // 9 萬卻沒大將、旁邊又全是友城，進攻派不出五萬人。
+      // 劇本開局保留劇本的武將駐地設計，只補沒落點的武將。
       finalGens = finalGens.map((g) =>
-        g.owned && g.faction === cfg.playerFaction && !g.cityId
+        g.owned && g.faction === cfg.playerFaction && (!cfg.scenarioId || !g.cityId)
           ? { ...g, cityId: starting.cityId }
           : g,
       );
@@ -781,7 +786,7 @@ export function App() {
             .flatMap((a) => {
               const g = generals.find((x) => x.id === a.generalId);
               return g
-                ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || atkFormation }]
+                ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || atkFormation, deputy: generals.find((x) => x.id === a.deputyGeneralId), altUnitId: a.altUnitId }]
                 : [];
             })
         : atkGens.length > 0
@@ -809,8 +814,12 @@ export function App() {
       attackers,
       defenders,
       weather,
-      isAutoAttacker: isAutoAtk,
-      isAutoDefender: isAutoDef,
+      isAutoAttacker: config?.twoPlayerLocal ? false : isAutoAtk,
+      isAutoDefender: config?.twoPlayerLocal ? false : isAutoDef,
+      twoPlayerLocal: Boolean(config?.twoPlayerLocal),
+      techLevels: { attacker: economies[atkFaction]?.techLevels || {}, defender: economies[targetNode.owner]?.techLevels || {} },
+      hasPort: targetNode.type === 'ferry' || targetNode.battlefieldTheme === 'river' || targetNode.neighbors.some((id) => nodes.find((n) => n.id === id)?.type === 'ferry'),
+      supplyCutSides: { attacker: supplyMoralePenalty > 0 },
       defensePreset: defPreset,
       originNodeId,
       encirclementSides,
@@ -836,11 +845,11 @@ export function App() {
     }
 
     bState.replaySteps = [replaySnapshot(bState, 0)];
-    if (isAutoAtk && isAutoDef) {
+    if (!config?.twoPlayerLocal && isAutoAtk && isAutoDef) {
       const resolved = resolveFullAutoBattle(bState);
       resolved.replaySteps = [replaySnapshot(bState, 0), replaySnapshot(resolved, 1)];
       applyBattleResult(resolved);
-    } else if (isAutoAtk && !isAutoDef) {
+    } else if (!config?.twoPlayerLocal && isAutoAtk && !isAutoDef) {
       // 第八輪：玩家守城時，敵軍攻方第一回合由 AI 先打完再交給玩家，
       // 不再停在敵軍回合讓玩家操控敵將（實測可幫孫策變陣）。
       const afterAi = runAiBattleTurn(bState);
@@ -966,6 +975,7 @@ export function App() {
 
       if (atkE) {
         atkE.kills += summary.defenderLosses;
+        atkE.tp = (atkE.tp || 0) + (finalBattle.tpEarned?.attacker || 0) + (atkWon ? 150 : 0); // 第十四輪TP：傷害+攻城勝利
         if (atkE.faction === playerFaction) {
           // 玩家出兵時已從兵池扣除，生還者歸隊（只歸還實際存活的兵）
           for (const u of finalBattle.units) {
@@ -992,6 +1002,7 @@ export function App() {
       }
       if (defE && finalBattle.defenderFaction !== 'neutral') {
         defE.kills += summary.attackerLosses;
+        defE.tp = (defE.tp || 0) + (finalBattle.tpEarned?.defender || 0) + (!atkWon && !isDraw ? 100 : 0);
         let rem = summary.defenderLosses;
         for (const uid of Object.keys(defE.troopPool)) {
           const take = Math.min(defE.troopPool[uid], rem);
@@ -1831,7 +1842,16 @@ export function App() {
   .map((a) => ownedPlayerGenerals.find((g) => g.id === a.generalId))
   .filter((g): g is General => Boolean(g));
   const totalTroops = validation.totalTroops;
-  const supply = supplyStatus({ troops: totalTroops, distance: 1, food: playerEcon.food});
+  // 第十三輪：可從主城經我方城池出征（成都→劍閣→漢中→長安），
+  // 中途不能穿敵城；距離照路線格數算糧耗與行軍時間。
+  const attackPath = findAttackPath(nodes, originNode.id, targetNode.id, playerFaction);
+  if (!attackPath) {
+  pushLog(`【進攻${targetNode.name}】從${originNode.name}沒有經我方城池的路線，先打下中間的據點才能進攻。`);
+  return;
+  }
+  const attackDistance = attackPath.length - 1;
+  const routeNames = attackPath.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→');
+  const supply = supplyStatus({ troops: totalTroops, distance: attackDistance, food: playerEcon.food});
   const siegeEngine = SIEGE_ENGINES.find((e) => e.id === extras?.siegeEngineId);
   if (siegeEngine && playerEcon.gold < siegeEngine.costGold) { pushLog(`【攻城器械】金幣不足建造${siegeEngine.name}（需 ${siegeEngine.costGold} 金）。`); return; }
   if (!consumeAp(1)) return;
@@ -1876,7 +1896,7 @@ export function App() {
   return `${g?.name}帶${formatTroopsWithUnit(a.troops)}${UNIT_MAP[a.unitId]?.name}`;
   })
   .join('、');
-  pushLog(`【進攻${targetNode.name}】${detail}，總兵力 ${formatTroopsWithUnit(totalTroops)}。`);
+  pushLog(`【進攻${targetNode.name}】${detail}，總兵力 ${formatTroopsWithUnit(totalTroops)}${attackDistance > 1 ? `，路線 ${routeNames}（${attackDistance} 格）` : ''}。`);
   setMarchGenIds((prev) => prev.filter((id) =>!genIdSet.has(id)));
 
   if (config.mode === 'battle_royale') {
@@ -1886,6 +1906,7 @@ export function App() {
   : categories.some((c) => c === 'siege')
   ? 35
   : 20;
+  sec = sec * attackDistance; // 第十三輪：從主城遠征照格數拉長行軍時間
   if (formation === 'changshe') sec = Math.round(sec * 0.7);
   if (bypass && gens.some((g) => g.id === 'dengai')) sec = Math.round(sec * 0.5);
   const now = Date.now();
@@ -1900,7 +1921,7 @@ export function App() {
   transfer: {
   fromCityId: originNode.id,
   toCityId: targetNode.id,
-  path: [originNode.id, targetNode.id],
+  path: attackPath,
   arriveAtMs: now + sec * 1000,
   unitId: a.unitId,
   troops: a.troops,
@@ -1923,7 +1944,7 @@ export function App() {
   startTimeMs: now,
   arriveTimeMs: now + sec * 1000,
   bypassPass: bypass,
-  distance: 1,
+  distance: attackDistance,
   supplyCut:!supply.ok,
   assignments: assignments.map((a) => ({...a, formation})),
   },
@@ -2759,7 +2780,7 @@ export function App() {
           <span>🌾 {playerEcon.food} 糧</span>
           <span>⚔️ 總兵池 {formatTroops(totalPoolTroops)}</span>
           <span>🏯 城池 {ownedCityCount}</span>
-          <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span>
+          <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span><span>🔬 TP {playerEcon.tp || 0}</span>{config.twoPlayerLocal && <span className="badge highlight">雙人同機 1P攻/2P守</span>}
           {config.mode === 'quick' && (
             <button className="btn-primary btn-sm" onClick={handleEndQuickTurn}>
               結束回合 ▶
@@ -3095,6 +3116,25 @@ export function App() {
                             );
                           })}
                         </div>
+                        {(() => {
+                          const distant = reachableAttackTargets(nodes, selectedNode.id, playerFaction).filter((t) => t.path.length > 2);
+                          if (distant.length === 0) return null;
+                          return (
+                            <div className="btn-wrap" style={{ marginTop: 8 }}>
+                              <span className="hint-text">從{selectedNode.name}經我方城池進攻（守軍 {formatTroopsWithUnit(Object.values(selectedNode.garrisonTroops).reduce((sum, c) => sum + Math.max(0, c), 0))}）：</span>
+                              {distant.map(({ target, path }) => (
+                                <button
+                                  key={target.id}
+                                  className="btn-danger btn-sm"
+                                  onClick={() => setAttackSetup({ originId: selectedNode.id, targetId: target.id })}
+                                  title={`路線 ${path.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→')}，糧耗照 ${path.length - 1} 格算`}
+                                >
+                                  我要進攻 {target.name}（{FACTION_META[target.owner].name}・經{path.slice(1, -1).map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('、')}）
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </>
                   ) : (
@@ -3102,25 +3142,21 @@ export function App() {
                       <button className="btn-secondary btn-sm" onClick={() => handleDomestic('scout')}>
                         偵察敵城（耗 1 政令）
                       </button>
-                      {selectedNode.neighbors
-                        .map((id) => nodes.find((n) => n.id === id))
-                        .filter((n) => n && n.owner === playerFaction)
-                        .map((origin) => (
-                          <button
-                            key={origin!.id}
-                            className="btn-danger btn-sm"
-                            onClick={() =>
-                              setAttackSetup({ originId: origin!.id, targetId: selectedNode.id })
-                            }
-                          >
-                            我要進攻{selectedNode.name}（從{origin!.name}出發）
-                          </button>
-                        ))}
-                      {selectedNode.neighbors.every(
-                        (id) => nodes.find((n) => n.id === id)?.owner !== playerFaction
-                      ) && (
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).map(({ origin, path, garrisonTotal }) => (
+                        <button
+                          key={origin.id}
+                          className="btn-danger btn-sm"
+                          onClick={() =>
+                            setAttackSetup({ originId: origin.id, targetId: selectedNode.id })
+                          }
+                          title={path.length > 2 ? `路線 ${path.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→')}，糧耗照 ${path.length - 1} 格算` : undefined}
+                        >
+                          我要進攻{selectedNode.name}（從{origin.name}出發・守軍{formatTroopsWithUnit(garrisonTotal)}{path.length > 2 ? `・經${path.slice(1, -1).map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('、')}` : ''}）
+                        </button>
+                      ))}
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).length === 0 && (
                         <span className="hint-text">
-                          旁邊沒有我方城池，先打下相鄰據點才能進攻{selectedNode.name}。
+                          沒有經我方城池能到的路線，先打下中間的據點才能進攻{selectedNode.name}。
                         </span>
                       )}
                     </div>
@@ -3447,7 +3483,17 @@ export function App() {
                 }}
               />
             )}
-            {activeTab === 'round7' && (
+            {activeTab === 'round7' && (<>
+              <div className="sub-box">
+                <div className="section-label">🔬 TP 科技研發（TP {playerEcon.tp || 0}；戰鬥傷害/勝利/攻城賺 TP，升級全軍生效）</div>
+                {TECHS.map((t) => { const lv = playerEcon.techLevels?.[t.id] || 0; const cost = techCost(t, lv); return (
+                  <div key={t.id} className="hint-text">{t.name} Lv{lv}/{t.maxLevel}：{t.desc}
+                    <button className="btn-mini" disabled={lv >= t.maxLevel || (playerEcon.tp || 0) < cost} onClick={() => { setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], tp: (prev[playerFaction].tp || 0) - cost, techLevels: { ...(prev[playerFaction].techLevels || {}), [t.id]: lv + 1 } } })); pushLog(`【科技研發】${t.name} 升到 Lv${lv + 1}（花 ${cost} TP），全軍生效！`); playSound('coin'); }}>
+                      {lv >= t.maxLevel ? '已滿級' : `研發（${cost} TP）`}
+                    </button>
+                  </div> ); })}
+                <div className="hint-text">港口/渡口城：糧道暢通每回合回兵回氣；斷糧扣兵扣氣。糧道整備科技加強補給。</div>
+              </div>
               <Round7Panel
                 buildings={BUILDINGS.map((b) => {
                   const level = selectedNode?.buildings?.[b.id] ?? 0;
@@ -3482,7 +3528,7 @@ export function App() {
                   else setBgmAudible(false);
                 }}
               />
-            )}
+              </>)}
           </div>
         </aside>
       </div>

@@ -95,12 +95,15 @@ export function quickEncirclementSides(
 ): number {
   const target = nodes.find((n) => n.id === targetId);
   if (!target) return 1;
-  const sides = new Set<string>([originId]);
+  // 第十三輪：可從主城經我方城池遠征，出發城不相鄰時不另算一面，
+  // 圍攻面數只看目標周邊有幾座同勢力友城（相鄰出發時結果與舊版相同）。
+  void originId;
+  const sides = new Set<string>();
   for (const nbId of target.neighbors) {
     const nb = nodes.find((n) => n.id === nbId);
     if (nb && nb.owner === attackerFaction) sides.add(nb.id);
   }
-  return Math.min(4, sides.size);
+  return Math.max(1, Math.min(4, sides.size));
 }
 
 /** 出發城守軍裡兵最多的可攻擊兵種（補給單位不算）。 */
