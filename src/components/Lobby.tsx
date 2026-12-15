@@ -93,6 +93,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [showTutorial, setShowTutorial] = useState(false);
   const [showHowTo, setShowHowTo] = useState(false); // 第十輪怎麼玩
   const [storyMode, setStoryMode] = useState(false); // 第十一輪劇情模式
+  const [twoPlayerLocal, setTwoPlayerLocal] = useState(false); // 第十四輪雙人同機
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
@@ -159,6 +160,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       bountyEnabled,
       wsUrl: wsUrl.trim() || undefined,
       storyMode: mode === 'quick' ? storyMode : false,
+      twoPlayerLocal,
     });
   };
 
@@ -543,6 +545,10 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                   </div>
                 )}
                 <div className="form-group checkbox-row">
+                  <label>
+                    <input type="checkbox" checked={twoPlayerLocal} onChange={(e) => setTwoPlayerLocal(e.target.checked)} />
+                    雙人同機對戰（1P 操作攻方、2P 操作守方，同一台輪流下令）
+                  </label>
                   <label>
                     <input type="checkbox" checked={useCustomGeneral} onChange={(e) => setUseCustomGeneral(e.target.checked)} />
                     加入自創武將{loadCustomGeneral() ? `（${loadCustomGeneral()?.name}）` : '（尚未建立，先點上方編輯器）'}

@@ -24,6 +24,7 @@ import { BUILDINGS, SCENARIOS } from './data/round7';
 import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, mergeAchievementProgress, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
 import { STORY_CHAPTERS, SIEGE_ENGINES, SEASON_NAMES } from './data/round11';
+import { TECHS, techCost } from './data/round14';
 import { applyStoryChoice, seasonForTurn, seasonEffects, hardAiBattleDecision } from './utils/round11';
 import { loadUiSettings, applyUiSettings } from './utils/uiSettings';
 import { addLocalScore } from './utils/leaderboard';
@@ -391,6 +392,7 @@ export function App() {
         eliminated: false,
         inventoryEquipment: [],
         reputation: 70,
+        tp: 100, techLevels: {}, // 第十四輪 TP/科技
       };
       // 第七輪難度：AI 開局兵池按難度縮放
       if (f !== cfg.playerFaction) {
@@ -784,7 +786,7 @@ export function App() {
             .flatMap((a) => {
               const g = generals.find((x) => x.id === a.generalId);
               return g
-                ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || atkFormation }]
+                ? [{ general: g, unitId: a.unitId, troops: Math.max(1, a.troops), formation: a.formation || atkFormation, deputy: generals.find((x) => x.id === a.deputyGeneralId), altUnitId: a.altUnitId }]
                 : [];
             })
         : atkGens.length > 0
@@ -812,8 +814,12 @@ export function App() {
       attackers,
       defenders,
       weather,
-      isAutoAttacker: isAutoAtk,
-      isAutoDefender: isAutoDef,
+      isAutoAttacker: config?.twoPlayerLocal ? false : isAutoAtk,
+      isAutoDefender: config?.twoPlayerLocal ? false : isAutoDef,
+      twoPlayerLocal: Boolean(config?.twoPlayerLocal),
+      techLevels: { attacker: economies[atkFaction]?.techLevels || {}, defender: economies[targetNode.owner]?.techLevels || {} },
+      hasPort: targetNode.type === 'ferry' || targetNode.battlefieldTheme === 'river' || targetNode.neighbors.some((id) => nodes.find((n) => n.id === id)?.type === 'ferry'),
+      supplyCutSides: { attacker: supplyMoralePenalty > 0 },
       defensePreset: defPreset,
       originNodeId,
       encirclementSides,
@@ -839,11 +845,11 @@ export function App() {
     }
 
     bState.replaySteps = [replaySnapshot(bState, 0)];
-    if (isAutoAtk && isAutoDef) {
+    if (!config?.twoPlayerLocal && isAutoAtk && isAutoDef) {
       const resolved = resolveFullAutoBattle(bState);
       resolved.replaySteps = [replaySnapshot(bState, 0), replaySnapshot(resolved, 1)];
       applyBattleResult(resolved);
-    } else if (isAutoAtk && !isAutoDef) {
+    } else if (!config?.twoPlayerLocal && isAutoAtk && !isAutoDef) {
       // 第八輪：玩家守城時，敵軍攻方第一回合由 AI 先打完再交給玩家，
       // 不再停在敵軍回合讓玩家操控敵將（實測可幫孫策變陣）。
       const afterAi = runAiBattleTurn(bState);
@@ -969,6 +975,7 @@ export function App() {
 
       if (atkE) {
         atkE.kills += summary.defenderLosses;
+        atkE.tp = (atkE.tp || 0) + (finalBattle.tpEarned?.attacker || 0) + (atkWon ? 150 : 0); // 第十四輪TP：傷害+攻城勝利
         if (atkE.faction === playerFaction) {
           // 玩家出兵時已從兵池扣除，生還者歸隊（只歸還實際存活的兵）
           for (const u of finalBattle.units) {
@@ -995,6 +1002,7 @@ export function App() {
       }
       if (defE && finalBattle.defenderFaction !== 'neutral') {
         defE.kills += summary.attackerLosses;
+        defE.tp = (defE.tp || 0) + (finalBattle.tpEarned?.defender || 0) + (!atkWon && !isDraw ? 100 : 0);
         let rem = summary.defenderLosses;
         for (const uid of Object.keys(defE.troopPool)) {
           const take = Math.min(defE.troopPool[uid], rem);
@@ -2772,7 +2780,7 @@ export function App() {
           <span>🌾 {playerEcon.food} 糧</span>
           <span>⚔️ 總兵池 {formatTroops(totalPoolTroops)}</span>
           <span>🏯 城池 {ownedCityCount}</span>
-          <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span>
+          <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span><span>🔬 TP {playerEcon.tp || 0}</span>{config.twoPlayerLocal && <span className="badge highlight">雙人同機 1P攻/2P守</span>}
           {config.mode === 'quick' && (
             <button className="btn-primary btn-sm" onClick={handleEndQuickTurn}>
               結束回合 ▶
@@ -3475,7 +3483,17 @@ export function App() {
                 }}
               />
             )}
-            {activeTab === 'round7' && (
+            {activeTab === 'round7' && (<>
+              <div className="sub-box">
+                <div className="section-label">🔬 TP 科技研發（TP {playerEcon.tp || 0}；戰鬥傷害/勝利/攻城賺 TP，升級全軍生效）</div>
+                {TECHS.map((t) => { const lv = playerEcon.techLevels?.[t.id] || 0; const cost = techCost(t, lv); return (
+                  <div key={t.id} className="hint-text">{t.name} Lv{lv}/{t.maxLevel}：{t.desc}
+                    <button className="btn-mini" disabled={lv >= t.maxLevel || (playerEcon.tp || 0) < cost} onClick={() => { setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], tp: (prev[playerFaction].tp || 0) - cost, techLevels: { ...(prev[playerFaction].techLevels || {}), [t.id]: lv + 1 } } })); pushLog(`【科技研發】${t.name} 升到 Lv${lv + 1}（花 ${cost} TP），全軍生效！`); playSound('coin'); }}>
+                      {lv >= t.maxLevel ? '已滿級' : `研發（${cost} TP）`}
+                    </button>
+                  </div> ); })}
+                <div className="hint-text">港口/渡口城：糧道暢通每回合回兵回氣；斷糧扣兵扣氣。糧道整備科技加強補給。</div>
+              </div>
               <Round7Panel
                 buildings={BUILDINGS.map((b) => {
                   const level = selectedNode?.buildings?.[b.id] ?? 0;
@@ -3510,7 +3528,7 @@ export function App() {
                   else setBgmAudible(false);
                 }}
               />
-            )}
+              </>)}
           </div>
         </aside>
       </div>

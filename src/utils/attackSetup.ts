@@ -12,6 +12,8 @@ export interface AttackAssignment {
   generalId: string;
   unitId: string;
   troops: number;
+  deputyGeneralId?: string; // 第十四輪副將
+  altUnitId?: string; // 第十四輪副兵裝
 }
 
 export interface AttackSetupValidation {

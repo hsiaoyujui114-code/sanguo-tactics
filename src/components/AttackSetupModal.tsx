@@ -202,6 +202,24 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
                       </select>
                     </label>
                     <label>
+                      副將（戰鬥攻+，可不配）
+                      <select aria-label={`${g.name}副將`} value={assignment.deputyGeneralId || ''} onChange={(e) => updateAssignment(g.id, { deputyGeneralId: e.target.value || undefined })}>
+                        <option value="">不配副將</option>
+                        {generals.filter((d) => d.id !== g.id && !assignments.some((a) => a.generalId === d.id) && !attackGeneralBlockReason(d, origin, nodes)).map((d) => (
+                          <option key={d.id} value={d.id}>{d.name}（武{d.stats.wu} 統{d.stats.tong}）</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      副兵裝（戰場可切換）
+                      <select aria-label={`${g.name}副兵裝`} value={assignment.altUnitId || ''} onChange={(e) => updateAssignment(g.id, { altUnitId: e.target.value || undefined })}>
+                        <option value="">不帶副兵裝</option>
+                        {availableUnits.filter((u) => u.unitId !== assignment.unitId).map((u) => (
+                          <option key={u.unitId} value={u.unitId}>{UNIT_MAP[u.unitId]?.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
                       派多少兵：{formatTroopsWithUnit(assignment.troops)}
                       <input
                         aria-label={`${g.name}派兵數量`}
