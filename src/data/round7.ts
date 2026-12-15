@@ -11,7 +11,17 @@ export const DIFFICULTIES: { id: Difficulty; name: string; desc: string }[] = [
   { id: 'hard', name: '困難', desc: 'AI 兵力更多、會挑弱城與斷糧城下手，還會圍攻與斷你糧道。' },
 ];
 
-export type ScenarioId = 'guandu' | 'chibi' | 'yiling' | 'wuzhangyuan';
+// 第十一輪新增：黃巾之亂 huangjin／董卓討伐 dongzhuo／荊州爭奪 jingzhou／北伐後期 beifa
+// （與 src/types/game.ts 的 ScenarioId 同步擴充，兩處必須一致。）
+export type ScenarioId =
+  | 'guandu'
+  | 'chibi'
+  | 'yiling'
+  | 'wuzhangyuan'
+  | 'huangjin'
+  | 'dongzhuo'
+  | 'jingzhou'
+  | 'beifa';
 
 export interface ScenarioDef {
   id: ScenarioId;
@@ -169,6 +179,158 @@ export const SCENARIOS: ScenarioDef[] = [
     economyBonus: { gold: 400, food: 1200 },
     turnLimit: 40,
     targetCityIds: ['tongguan', 'changan'],
+  },
+  // ===== 第十一輪新增四場歷史戰役（數值皆為本輪新增，不動既有四場）=====
+  // 城池／武將 id 均已 grep 核對 maps.ts 對應 preset 與 generals.ts；
+  // 目標城在開局都不屬於建議勢力，applyScenario 不會把目標濾掉。
+  {
+    id: 'huangjin',
+    name: '黃巾之亂',
+    year: '中平元年（184年）',
+    desc: '張角率黃巾軍揭竿而起，河北與青徐一帶烽煙四起。朝廷官軍與各地義軍合力平亂，遲了，洛陽就危險了。',
+    objective: '攻下鄴城與北海，擊破張角的黃巾主力。',
+    mapPreset: 'full_13_provinces',
+    suggestedFaction: 'wei', // 以魏代表朝廷官軍（曹操起兵討黃巾）
+    ownerOverrides: {
+      luoyang: 'wei',
+      xuchang: 'wei',
+      hulao: 'wei',
+      ye: 'qun', // 張角黃巾主力
+      beihai: 'qun',
+      xiapi: 'qun',
+      wancheng: 'shu', // 劉備義軍
+      jianye: 'wu', // 孫堅討賊軍後方
+    },
+    // 新增守軍倍率：鄴城黃巾人海 1.6、北海 1.2、洛陽官軍未集結 0.9
+    garrisonScale: { ye: 1.6, beihai: 1.2, luoyang: 0.9 },
+    generalCity: {
+      caocao: 'xuchang',
+      xiahoudun: 'hulao',
+      liubei: 'wancheng',
+      guanyu: 'wancheng',
+      zhangfei: 'wancheng',
+      sunjian: 'jianye',
+      zhangjiao: 'ye',
+      jiling: 'xiapi',
+      gaoshun: 'beihai',
+    },
+    economyBonus: { gold: 200, food: 400 }, // 新增：亂世初起，官軍錢糧最緊
+    turnLimit: 25, // 新增：四場新戰役中最短，速戰速決
+    targetCityIds: ['ye', 'beihai'],
+  },
+  {
+    id: 'dongzhuo',
+    name: '董卓討伐',
+    year: '初平元年（190年）',
+    desc: '董卓廢少帝、亂朝綱，十八路諸侯會盟討董。華雄守汜水（虎牢）、呂布鎮洛陽，聯軍必須正面鑿穿這兩道牆。',
+    objective: '攻下虎牢關與洛陽，討伐董卓、迎回天子。',
+    mapPreset: 'standard_3k',
+    suggestedFaction: 'wei', // 曹操聯軍
+    ownerOverrides: {
+      xuchang: 'wei',
+      ye: 'qun', // 袁紹盟主駐鄴（群雄勢力，非玩家直屬）
+      runan: 'wu', // 孫堅先鋒
+      wancheng: 'shu', // 劉備義軍
+      hulao: 'qun', // 華雄／呂布守關（董卓軍同屬群雄）
+      luoyang: 'qun', // 董卓據洛陽
+      changan: 'qun', // 董卓退路
+    },
+    // 新增守軍倍率：虎牢關 1.5、洛陽 1.4、長安 1.2
+    garrisonScale: { hulao: 1.5, luoyang: 1.4, changan: 1.2 },
+    generalCity: {
+      caocao: 'xuchang',
+      xiahoudun: 'xuchang',
+      yuanshao: 'ye',
+      sunjian: 'runan',
+      liubei: 'wancheng',
+      guanyu: 'wancheng',
+      zhangfei: 'wancheng',
+      huaxiong: 'hulao',
+      lvbu: 'hulao',
+      dongzhuo: 'luoyang',
+      jiaxu: 'changan',
+    },
+    economyBonus: { gold: 350, food: 700 }, // 新增：聯軍募資，介於黃巾與荊州之間
+    turnLimit: 30,
+    targetCityIds: ['hulao', 'luoyang'],
+  },
+  {
+    id: 'jingzhou',
+    name: '荊州爭奪',
+    year: '建安二十四年（219年）',
+    desc: '關羽北伐襄樊，呂蒙白衣渡江奇襲江陵，曹仁死守襄陽。三方在荊州絞成一團，誰先拿下江陵與襄陽，誰就握住長江門戶。',
+    objective: '攻下江陵與襄陽，奪回荊州門戶。',
+    mapPreset: 'river_naval',
+    suggestedFaction: 'shu',
+    ownerOverrides: {
+      chengdu: 'shu',
+      hanzhong: 'shu',
+      yiling: 'shu',
+      jiangling: 'wu', // 呂蒙奇襲得手
+      chibi: 'wu',
+      chaisang: 'wu',
+      jianye: 'wu',
+      xiangyang: 'wei', // 曹仁守襄樊
+      xuchang: 'wei',
+      hefei: 'wei',
+    },
+    // 新增守軍倍率：江陵 1.3、襄陽 1.4、夷陵蜀軍前線未集結 0.9
+    garrisonScale: { jiangling: 1.3, xiangyang: 1.4, yiling: 0.9 },
+    generalCity: {
+      guanyu: 'yiling',
+      guanping: 'yiling',
+      liubei: 'chengdu',
+      zhaoyun: 'chengdu',
+      lumeng: 'jiangling',
+      ganning: 'jiangling',
+      luxun: 'chaisang',
+      caoren: 'xiangyang',
+      manchong: 'hefei',
+      xuhuang: 'xuchang',
+    },
+    economyBonus: { gold: 450, food: 900 }, // 新增
+    turnLimit: 35, // 新增：三方拉鋸，比官渡／赤壁多 5 回合
+    targetCityIds: ['jiangling', 'xiangyang'],
+  },
+  {
+    id: 'beifa',
+    name: '北伐後期',
+    year: '景耀六年（263年）',
+    desc: '姜維屢次北伐、國力漸疲，鄧艾與鍾會卻已分兵壓境。這是蜀漢最後的機會：打穿潼關、長安，一路進取洛陽。',
+    objective: '攻下潼關、長安與洛陽，完成北伐大業。',
+    mapPreset: 'mountain_pass',
+    suggestedFaction: 'shu',
+    ownerOverrides: {
+      chengdu: 'shu',
+      jiange: 'shu',
+      hanzhong: 'shu',
+      yangping: 'shu',
+      changan: 'wei', // 鄧艾坐鎮關中
+      tongguan: 'wei', // 鍾會大軍
+      hangu: 'wei',
+      luoyang: 'wei',
+      xuchang: 'wei',
+      hulao: 'wei',
+      xiangyang: 'neutral',
+      hefei: 'wu',
+      chaisang: 'wu',
+      jianye: 'wu',
+    },
+    // 新增守軍倍率：長安 1.6、潼關 1.4、漢中蜀軍集結 1.1
+    garrisonScale: { changan: 1.6, tongguan: 1.4, hanzhong: 1.1 },
+    generalCity: {
+      jiangwei: 'hanzhong',
+      liaohua: 'jiange',
+      wangping: 'yangping',
+      dengai: 'changan',
+      zhonghui: 'tongguan',
+      haozhao: 'hangu',
+      simayi: 'luoyang',
+      caozhang: 'xuchang',
+    },
+    economyBonus: { gold: 600, food: 1500 }, // 新增：傾國北伐，錢糧給得最多
+    turnLimit: 50, // 新增：目標三城、路最長，回合上限最高
+    targetCityIds: ['tongguan', 'changan', 'luoyang'],
   },
 ];
 

@@ -8,6 +8,10 @@ import { DIFFICULTIES, SCENARIOS } from '../data/round7';
 import { createMapNodes } from '../data/maps';
 import { loadCustomGeneral, loadCustomMap, saveCustomGeneral, saveCustomMap } from '../utils/round7';
 import { cloudStatusText } from '../utils/cloudSave';
+import { SettingsPanel } from './SettingsPanel';
+import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
+import { listLocalScores } from '../utils/leaderboard';
+import { STORY_CHAPTERS } from '../data/round11';
 import { getFactionSeeds } from '../data/generals';
 import { STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
 import {
@@ -88,6 +92,10 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   // 第四輪：大廳也能看新手教學
   const [showTutorial, setShowTutorial] = useState(false);
   const [showHowTo, setShowHowTo] = useState(false); // 第十輪怎麼玩
+  const [storyMode, setStoryMode] = useState(false); // 第十一輪劇情模式
+  const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
+  const [showSettings, setShowSettings] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showFutureNotice, setShowFutureNotice] = useState<'quests' | null>(null);
 
   const factionGenerals = useMemo(() => {
@@ -150,6 +158,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       newbieProtection,
       bountyEnabled,
       wsUrl: wsUrl.trim() || undefined,
+      storyMode: mode === 'quick' ? storyMode : false,
     });
   };
 
@@ -178,6 +187,12 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           </button>
           <button className="btn-ghost" onClick={() => setShowHowTo(true)}>
             ❓ 怎麼玩
+          </button>
+          <button className="btn-ghost" onClick={() => setShowSettings(true)}>
+            ⚙️ 設定（字體／速度）
+          </button>
+          <button className="btn-ghost" onClick={() => setShowLeaderboard(true)}>
+            🏆 排行榜
           </button>
           <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
             📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
@@ -491,7 +506,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             </div>
 
             <div className="setup-section">
-              <div className="section-heading">四、第七輪加碼設定</div>
+              <div className="section-heading">四、加碼設定（難度／歷史戰役／劇情模式）</div>
               <div className="lobby-grid">
                 <div className="form-group">
                   <label>AI 難度</label>
@@ -521,6 +536,10 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                     {scenarioId && (
                       <div className="hint-text">{SCENARIOS.find((x) => x.id === scenarioId)?.desc}</div>
                     )}
+                    <label>
+                      <input type="checkbox" checked={storyMode} onChange={(e) => setStoryMode(e.target.checked)} />
+                      劇情模式（開局先看武將對話、做選擇，影響金幣糧食名聲士氣；共 {STORY_CHAPTERS.length} 章對應歷史戰役）
+                    </label>
                   </div>
                 )}
                 <div className="form-group checkbox-row">
@@ -562,6 +581,26 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       {/* 第四輪：新手教學 */}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
       {showHowTo && <HowToPlayModal onClose={() => setShowHowTo(false)} />}
+      {showSettings && (
+        <SettingsPanel
+          settings={uiSettings}
+          onChange={(next) => setUiSettings(applyUiSettings(saveUiSettings(next)))}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+      {showLeaderboard && (
+        <div className="modal-overlay" onClick={() => setShowLeaderboard(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h3>🏆 排行榜（本機）</h3><button className="btn-mini" onClick={() => setShowLeaderboard(false)}>關閉</button></div>
+            {listLocalScores().length === 0 ? (
+              <p className="hint-text">還沒有紀錄。打完一局（勝利或統一）就會記在這裡。雲端排行榜尚未設定（需先完成 Firebase 設定），目前只存本機。</p>
+            ) : (
+              <ol>{listLocalScores().map((e, i) => (<li key={i}>{e.name}｜{e.faction}｜{e.score} 分｜{e.cities} 城｜{e.turns} 回合</li>))}</ol>
+            )}
+            <p className="hint-text">雲端排行榜尚未設定，目前只存本機；設定 Firebase 後可上傳（見 FIREBASE_SETUP.md）。</p>
+          </div>
+        </div>
+      )}
 
       {/* Stratagem Codex Modal */}
       {showStratagemCodex && (

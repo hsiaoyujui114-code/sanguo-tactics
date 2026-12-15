@@ -15,22 +15,25 @@ import {
 import { formatTroops, formatTroopsWithUnit } from '../utils/format';
 import type { FormationId, General, MapNode } from '../types/game';
 import { GeneralAvatar } from './GeneralAvatar';
+import { SIEGE_ENGINES, SHIP_TYPES } from '../data/round11';
 
 interface AttackSetupModalProps {
   origin: MapNode;
   target: MapNode;
   generals: General[]; // 玩家擁有的武將（含不能選的，要顯示原因）
+  allGenerals?: General[]; // 全部武將（含敵方守將）：算目標城防禦力明細用
   nodes: MapNode[];
   troopPool: Record<string, number>;
   initialFormation: FormationId;
   onCancel: () => void;
-  onConfirm: (assignments: AttackAssignment[], formation: FormationId, bypassPass: boolean) => void;
+  onConfirm: (assignments: AttackAssignment[], formation: FormationId, bypassPass: boolean, extras?: { siegeEngineId?: string; shipTypeId?: string }) => void;
 }
 
 export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
   origin,
   target,
   generals,
+  allGenerals,
   nodes,
   troopPool,
   initialFormation,
@@ -40,6 +43,8 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
   const [assignments, setAssignments] = useState<AttackAssignment[]>([]);
   const [formation, setFormation] = useState<FormationId>(initialFormation);
   const [bypassPass, setBypassPass] = useState(false);
+  const [siegeEngineId, setSiegeEngineId] = useState(''); // 第十一輪攻城器械（選填，建造費進攻時扣）
+  const [shipTypeId, setShipTypeId] = useState(''); // 第十一輪船種（水戰選填）
 
   const availableUnits = useMemo(
     () =>
@@ -57,10 +62,11 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
         origin,
         target,
         generals,
+        allGenerals,
         nodes,
         troopPool,
       }),
-    [assignments, origin, target, generals, nodes, troopPool]
+    [assignments, origin, target, generals, allGenerals, nodes, troopPool]
   );
 
   const toggleGeneral = (general: General, checked: boolean) => {
@@ -220,6 +226,20 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
               })}
             </select>
           </label>
+          <label>
+            攻城器械（選填）
+            <select aria-label="攻城器械" value={siegeEngineId} onChange={(e) => setSiegeEngineId(e.target.value)}>
+              <option value="">不帶器械</option>
+              {SIEGE_ENGINES.map((e) => (<option key={e.id} value={e.id}>{e.name}（{e.costGold} 金｜{e.desc}）</option>))}
+            </select>
+          </label>
+          <label>
+            船種（水戰選填）
+            <select aria-label="船種" value={shipTypeId} onChange={(e) => setShipTypeId(e.target.value)}>
+              <option value="">一般船隊</option>
+              {SHIP_TYPES.map((s) => (<option key={s.id} value={s.id}>{s.name}（{s.desc}）</option>))}
+            </select>
+          </label>
           <label className="check-item">
             <input
               type="checkbox"
@@ -244,9 +264,20 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
             攻防預估：我方攻擊力 <strong>{validation.attackScore}</strong> vs {target.name}
             防禦力 <strong>{validation.defenseScore}</strong>（守軍{' '}
             {formatTroopsWithUnit(validation.targetGarrisonTroops)}
-            {target.gateHp > 0 ? '＋城門城防' : ''}）
+            {validation.defenseBreakdown.siegeMult > 1
+              ? `，含城防 ×${validation.defenseBreakdown.siegeMult}`
+              : ''}
+            ）
           </div>
           <div className="hint-text">{validation.estimateLabel}</div>
+          <details>
+            <summary className="hint-text">防禦力明細（與進戰鬥後全體攻擊預覽同一公式）</summary>
+            {validation.defenseBreakdown.noteLines.map((line) => (
+              <div key={line} className="hint-text">
+                {line}
+              </div>
+            ))}
+          </details>
           {validation.errors.map((err) => (
             <div key={err} className="hint-text attack-error">
               ⚠️ {err}
@@ -262,7 +293,7 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
             className="btn-danger"
             disabled={!validation.ok}
             title={validation.ok ? undefined : validation.errors[0]}
-            onClick={() => onConfirm(assignments, formation, bypassPass)}
+            onClick={() => onConfirm(assignments, formation, bypassPass, { siegeEngineId: siegeEngineId || undefined, shipTypeId: shipTypeId || undefined })}
           >
             進攻{target.name}
           </button>

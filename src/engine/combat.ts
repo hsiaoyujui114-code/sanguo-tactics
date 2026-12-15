@@ -156,6 +156,41 @@ export function getFormationDefenseMult(
   return 1.0;
 }
 
+/**
+ * 合擊防禦點（共用公式）：戰鬥中全體／部分攻擊預覽與進攻選擇視窗的
+ * 目標城防禦力都用這一份，兩處數字才對得起來。
+ * ＝兵力÷1000 × 兵種防禦 ×（50＋統率×0.5）÷100 × 地形防禦 × 陣型防禦 × 士氣 × 水戰。
+ * tong 要傳有效統率（裝備／羈絆／疲勞後，見 getEffectiveStats）。
+ */
+export function combinedDefensePointsFor(params: {
+  troops: number;
+  unitId: string;
+  tong: number;
+  formation: FormationId;
+  terrain: TerrainType;
+  morale: number;
+  hasSunzi: boolean;
+  isNavalBattle: boolean;
+}): number {
+  const def = UNIT_MAP[params.unitId];
+  if (!def) return 0;
+  let terrainBonus = TERRAIN_INFO[params.terrain].defBonus;
+  if (params.terrain === 'water' && def.category === 'navy') terrainBonus = 0.3;
+  let naval = 1;
+  if ((params.isNavalBattle || params.terrain === 'water') && def.category === 'navy') naval = 1.1;
+  const moraleFactor =
+    params.morale < 30 && params.unitId !== 't3_qingzhou' ? 0.8 : 1.0;
+  return (
+    (params.troops / 1000) *
+    def.def *
+    ((50 + params.tong * 0.5) / 100) *
+    (1 + terrainBonus) *
+    getFormationDefenseMult(params.formation, def.category, params.hasSunzi) *
+    moraleFactor *
+    naval
+  );
+}
+
 export function getUnitMoveRange(unit: BattleUnit): number {
   const uDef = UNIT_MAP[unit.unitId];
   if (!uDef) return 3;

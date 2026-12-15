@@ -11,6 +11,7 @@ import { GeneralAvatar } from './GeneralAvatar';
 import { HowToPlayModal } from './HowToPlayModal';
 import {
   attackBattleUnit,
+  combinedAttackAvailability,
   COMBINED_ATTACK_RULES,
   executeCombinedAttack,
   previewCombinedAttack,
@@ -34,6 +35,9 @@ import {
   manhattan,
 } from '../engine/combat';
 import { BattleState, DuelMove, FormationId } from '../types/game';
+import { SIEGE_ENGINES, SHIP_TYPES } from '../data/round11';
+import { siegeEngineDamage, fireShipDamage, navalWindModifier } from '../utils/round11';
+import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
 
 interface BattleBoardProps {
   battle: BattleState;
@@ -139,6 +143,27 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   const [partialPickIds, setPartialPickIds] = useState<string[]>([]);
   const [showHowTo, setShowHowTo] = useState(false);
   const [combinedFlash, setCombinedFlash] = useState(false);
+  const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings()); // 第十一輪戰鬥速度/跳過動畫/自動
+  const lastLog = battle.logs[battle.logs.length - 1] ?? '';
+  const fxClass = uiSettings.skipAnimations ? '' : /全體攻擊|部分攻擊|合擊/.test(lastLog) ? 'fx-combined' : /城門.*破|城牆.*破|攻破/.test(lastLog) ? 'fx-breach' : /計謀|火攻|水攻|伏兵/.test(lastLog) ? 'fx-stratagem' : '';
+  const siegeEngine = SIEGE_ENGINES.find((e) => e.id === battle.siegeEngineId);
+  const shipType = SHIP_TYPES.find((s) => s.id === battle.shipTypeId);
+  const fireSiegeEngine = () => {
+    if (!siegeEngine || battle.siegeEngineUsed || battle.finished) return;
+    const troops = battle.units.filter((u) => u.side === playerSide).reduce((s, u) => s + u.troops, 0);
+    const dmg = siegeEngineDamage(siegeEngine.id, troops);
+    onUpdateBattle({ ...battle, siegeEngineUsed: true, gateHp: Math.max(0, battle.gateHp - dmg.gate), wallHp: Math.max(0, battle.wallHp - dmg.wall), logs: [...battle.logs, `【攻城器械】${siegeEngine.name}施放：城門 -${dmg.gate}、城牆 -${dmg.wall}${battle.gateHp - dmg.gate <= 0 ? '，城門攻破！' : ''}`] });
+  };
+  const launchFireShip = () => {
+    if (battle.fireShipUsed || battle.finished) return;
+    const enemy = [...battle.units].filter((u) => u.side !== playerSide && u.troops > 0).sort((a, b) => b.troops - a.troops)[0];
+    if (!enemy) return;
+    const troops = battle.units.filter((u) => u.side === playerSide).reduce((s, u) => s + u.troops, 0);
+    const windMod = navalWindModifier(battle.shipTypeId ?? 'huochuan', battle.windDirection ?? 'calm', 'east');
+    const windKind = (battle.windDirection ?? 'calm') === 'calm' ? 'calm' as const : battle.windDirection === 'east' ? 'tailwind' as const : 'headwind' as const;
+    const dmg = Math.min(enemy.troops, fireShipDamage({ troops, chained: shipType?.id === 'lianhuan', wind: windKind }));
+    onUpdateBattle({ ...battle, fireShipUsed: true, units: battle.units.map((u) => u.id === enemy.id ? { ...u, troops: Math.max(0, u.troops - dmg), morale: Math.max(0, u.morale - 15) } : u), logs: [...battle.logs, `【火船】火船衝向${enemy.generalName}，造成 ${dmg} 傷、士氣 -15（${windMod.desc}）。`] });
+  };
 
   // 新戰鬥開始時重選部隊（舊 selectedId 可能指向上一場的部隊）
   useEffect(() => {
@@ -302,6 +327,10 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   // 第十輪合擊預覽：全體／部分共用同一份判定（人物＋陣容 vs 敵方防禦）
   const allPreview = previewCombinedAttack(battle, playerSide, 'all');
   const partialPreview = previewCombinedAttack(battle, playerSide, 'partial', partialPickIds);
+  // 第十一輪小修：部分攻擊按鈕與全體一致——不能用直接停用並寫原因，
+  // 不再看起來能點、進預覽才被擋（本回合已用過／無人可參戰／人數不足）。
+  const allAvail = combinedAttackAvailability(battle, playerSide, 'all');
+  const partialAvail = combinedAttackAvailability(battle, playerSide, 'partial');
   const combinedPreview =
     combinedMode === 'all' ? allPreview : combinedMode === 'partial' ? partialPreview : null;
   const openCombined = (mode: CombinedAttackMode) => {
@@ -368,7 +397,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
         backgroundPosition: 'center',
       }}
     >
-      <div className="battle-modal">
+      <div className={`battle-modal ${fxClass}`}>
         {/* Top Header */}
         <div className="battle-header">
           <div>
@@ -407,25 +436,41 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               <>
                 <button
                   className="btn-danger"
-                  disabled={!allPreview.canUse}
-                  title={allPreview.canUse ? '全部可參戰武將一起攻擊，先看預覽' : allPreview.reasons.join('；')}
+                  disabled={!allAvail.canOpen}
+                  title={allAvail.canOpen ? '全部可參戰武將一起攻擊，先看預覽' : allAvail.reasons.join('；')}
                   onClick={() => openCombined('all')}
                 >
-                  ⚔ 全體攻擊{allPreview.cooldownRemaining > 0 ? `（冷卻 ${allPreview.cooldownRemaining} 回合）` : ''}
+                  ⚔ 全體攻擊{allAvail.shortReason ? `（${allAvail.shortReason}）` : ''}
                 </button>
                 <button
                   className="btn-warning"
-                  disabled={!isPlayerTurn || battle.finished || Boolean(battle.duel)}
-                  title="勾選一部分武將一起攻擊，先看預覽"
+                  disabled={!partialAvail.canOpen}
+                  title={partialAvail.canOpen ? '勾選一部分武將一起攻擊，先看預覽' : partialAvail.reasons.join('；')}
                   onClick={() => openCombined('partial')}
                 >
-                  ⚔ 部分攻擊
+                  ⚔ 部分攻擊{partialAvail.shortReason ? `（${partialAvail.shortReason}）` : ''}
                 </button>
+                {siegeEngine && (
+                  <button className="btn-warning" disabled={battle.siegeEngineUsed} onClick={fireSiegeEngine} title={siegeEngine.desc}>
+                    🏰 {siegeEngine.name}{battle.siegeEngineUsed ? '（已施放）' : '施放'}
+                  </button>
+                )}
+                {battle.isNaval && (
+                  <button className="btn-warning" disabled={battle.fireShipUsed} onClick={launchFireShip} title="火船衝撞敵軍，順風與連環船加傷">
+                    🔥 火船{shipType ? `（${shipType.name}）` : ''}{battle.fireShipUsed ? '（已施放）' : ''}
+                  </button>
+                )}
+                <label>速度
+                  <select aria-label="戰鬥速度" value={uiSettings.battleSpeed} onChange={(e) => setUiSettings(applyUiSettings(saveUiSettings({ ...uiSettings, battleSpeed: Number(e.target.value) as UiSettings['battleSpeed'] })))}>
+                    <option value={1}>正常</option><option value={2}>快2倍</option><option value={4}>快4倍</option>
+                  </select>
+                </label>
+                <label><input type="checkbox" checked={uiSettings.skipAnimations} onChange={(e) => setUiSettings(applyUiSettings(saveUiSettings({ ...uiSettings, skipAnimations: e.target.checked })))} />跳過動畫</label>
                 <button
                   className="btn-secondary"
                   onClick={() => onUpdateBattle(resolveFullAutoBattle(battle))}
                 >
-                  一鍵自動結算
+                  {uiSettings.autoBattle === 'auto' ? '電腦幫我打（自動結算）' : '一鍵自動結算'}
                 </button>
                 <button
                   className="btn-primary"
@@ -718,26 +763,30 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   <div className="btn-wrap">
                     <button
                       className="btn-danger"
-                      disabled={!allPreview.canUse}
-                      title={allPreview.canUse ? undefined : allPreview.reasons.join('；')}
+                      disabled={!allAvail.canOpen}
+                      title={allAvail.canOpen ? undefined : allAvail.reasons.join('；')}
                       onClick={() => openCombined('all')}
                     >
-                      ⚔ 全體攻擊
+                      ⚔ 全體攻擊{allAvail.shortReason ? `（${allAvail.shortReason}）` : ''}
                     </button>
                     <button
                       className="btn-warning"
-                      disabled={!isPlayerTurn || battle.finished || Boolean(battle.duel)}
+                      disabled={!partialAvail.canOpen}
+                      title={partialAvail.canOpen ? undefined : partialAvail.reasons.join('；')}
                       onClick={() => openCombined('partial')}
                     >
-                      ⚔ 部分攻擊（勾選武將）
+                      ⚔ 部分攻擊{partialAvail.shortReason ? `（${partialAvail.shortReason}）` : '（勾選武將）'}
                     </button>
                   </div>
                   <div className="hint-text">
                     全體：全部可參戰武將一起上，威力最大，耗體 12、冷卻 3 回合。
                     部分：勾 2 位以上但不是全部，耗體 8、每回合限 1 次，未參戰的還能行動。
-                    {!allPreview.canUse && allPreview.reasons.length > 0
-                      ? ` 全體攻擊目前不能用：${allPreview.reasons.join('；')}。`
+                    {!allAvail.canOpen
+                      ? ` 全體攻擊目前不能用：${allAvail.reasons.join('；')}。`
                       : ` 全體攻擊預估：攻擊力 ${allPreview.attackScore} vs 防禦力 ${allPreview.defenseScore}，約造成 ${allPreview.estimatedTotalDamage} 傷。`}
+                    {!partialAvail.canOpen
+                      ? ` 部分攻擊目前不能用：${partialAvail.reasons.join('；')}。`
+                      : ` 部分攻擊可勾選 ${partialAvail.eligibleCount} 位可參戰武將中的一部分。`}
                   </div>
                 </div>
 

@@ -7,15 +7,24 @@ const MIN_MAX_PLAYERS = 2;
 const MAX_MAX_PLAYERS = 12;
 // 單則訊息上限 64KB，超過直接斷開。
 const MAX_MESSAGE_BYTES = 64 * 1024;
+// 例外：state_sync 帶的是整局完整狀態快照（城池／武將／經濟／行軍…），
+// 64KB 很容易不夠，所以只有 state_sync 放寬到 512KB，其餘訊息維持 64KB。
+const MAX_STATE_MESSAGE_BYTES = 512 * 1024;
 // 心跳：每 30 秒 ping 一次，60 秒內沒回 pong 就斷開。
 const HEARTBEAT_INTERVAL_MS = 30 * 1000;
 
 // 客戶端送來的 faction 只接受這幾種，其餘一律視為 neutral。
 const VALID_FACTIONS = new Set(['wei', 'shu', 'wu', 'qun', 'nanman', 'neutral']);
 
-const wss = new WebSocketServer({ port: PORT });
+// maxPayload 在協定層先擋掉超過 state_sync 上限的訊息，避免先收進記憶體才檢查。
+const wss = new WebSocketServer({ port: PORT, maxPayload: MAX_STATE_MESSAGE_BYTES });
 
-/** @type {Map<string, { members: Set<import('ws').WebSocket>, maxPlayers: number }>} */
+/**
+ * 房間狀態：members/maxPlayers 之外，state 是最後一份完整狀態快照（state_sync 寫入），
+ * seq 是伺服器給快照的遞增序號（客戶端用它去重：舊 seq 不套用），
+ * stateSenderFaction 記快照是誰送的，給新加入者看。
+ * @type {Map<string, { members: Set<import('ws').WebSocket>, maxPlayers: number, state: object|null, seq: number, stateSenderFaction: string|null }>}
+ */
 const rooms = new Map();
 
 // 心跳：定期 ping 全部連線，沒回 pong 的視為斷線，terminate 後由 close 事件清理房間。
@@ -71,6 +80,26 @@ wss.on('connection', (ws) => {
     broadcast(code, { type: 'presence', roomCode: code, players, count: players.length });
   };
 
+  // 第十一輪：把房間目前的完整狀態快照送給「這一個」連線（新加入者／state_request）。
+  // 還沒有任何快照時 state 為 null、seq 為 0，客戶端就知道要等房主送第一份。
+  const sendSnapshot = (code) => {
+    const room = rooms.get(code);
+    if (!room || ws.readyState !== 1) return;
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'state_snapshot',
+          roomCode: code,
+          seq: room.seq,
+          state: room.state,
+          senderFaction: room.stateSenderFaction,
+        }),
+      );
+    } catch {
+      // 傳不出去就算了，不要因此拋出
+    }
+  };
+
   const leaveRoom = () => {
     if (!currentRoom) return;
     const room = rooms.get(currentRoom);
@@ -95,9 +124,10 @@ wss.on('connection', (ws) => {
   };
 
   ws.on('message', (raw) => {
-    // 超大訊息直接斷開，不解析、不回覆。
     const byteLength = Buffer.isBuffer(raw) ? raw.length : Buffer.byteLength(String(raw));
-    if (byteLength > MAX_MESSAGE_BYTES) {
+    // 超過 state_sync 上限（512KB）的訊息直接斷開，不解析、不回覆。
+    // （協定層 maxPayload 已先擋一層，這裡是第二層防呆。）
+    if (byteLength > MAX_STATE_MESSAGE_BYTES) {
       console.error(`[三國戰棋] 訊息過大（${byteLength} bytes），斷開連線`);
       ws.terminate();
       return;
@@ -113,6 +143,13 @@ wss.on('connection', (ws) => {
     // 訊息必須是物件且有 type 字串欄位，否則忽略並回 error。
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
       sendError('訊息格式錯誤：需要有 type 字串欄位');
+      return;
+    }
+    // 一般訊息維持 64KB 上限；只有 state_sync（完整狀態快照）可到 512KB。
+    // 要先解析出 type 才知道適用哪個上限，所以大小檢查分兩段。
+    if (byteLength > MAX_MESSAGE_BYTES && msg.type !== 'state_sync') {
+      console.error(`[三國戰棋] 訊息過大（${byteLength} bytes，type=${msg.type}），斷開連線`);
+      ws.terminate();
       return;
     }
 
@@ -147,7 +184,7 @@ wss.on('connection', (ws) => {
         const maxPlayers = Number.isFinite(requested)
           ? Math.min(MAX_MAX_PLAYERS, Math.max(MIN_MAX_PLAYERS, Math.floor(requested)))
           : DEFAULT_MAX_PLAYERS;
-        room = { members: new Set(), maxPlayers };
+        room = { members: new Set(), maxPlayers, state: null, seq: 0, stateSenderFaction: null };
         rooms.set(code, room);
       }
 
@@ -172,11 +209,25 @@ wss.on('connection', (ws) => {
         message: `玩家（${currentFaction}）加入房間 ${code}（目前 ${room.members.size} 人在線）`,
       });
       broadcastPresence(code);
+      // 第十一輪：新加入者自動收到房間已有的完整狀態快照，不用再另外要求；
+      // 還沒有快照（state=null）也照送，讓客戶端知道要等房主送第一份。
+      sendSnapshot(code);
     } else if (currentRoom) {
       // 第四輪：只轉發白名單內的同步訊息，其他一律擋掉並回 error。
       // march（行軍）與 battle_result（戰鬥結果）要先驗欄位：缺欄位、兵數離譜、
       // 勢力不在白名單就不轉發，避免有人用假訊息改別人的戰局。
-      const ALLOWED_TYPES = new Set(['chat', 'system', 'march', 'battle_result', 'presence', 'ping']);
+      const ALLOWED_TYPES = new Set([
+        'chat',
+        'system',
+        'march',
+        'battle_result',
+        'presence',
+        'ping',
+        // 第十一輪：完整狀態同步三件套。
+        'state_sync',
+        'action',
+        'state_request',
+      ]);
       if (!ALLOWED_TYPES.has(msg.type)) {
         sendError(`不支援的訊息類型：${msg.type}`);
         return;
@@ -191,6 +242,68 @@ wss.on('connection', (ws) => {
       }
       if (msg.type === 'presence') {
         broadcastPresence(currentRoom);
+        return;
+      }
+      // 第十一輪：完整狀態快照。房主（或任一玩家）送整局狀態，伺服器存進房間、
+      // seq 遞增後廣播給其他人；seq 一律由伺服器發，客戶端送來的 seq 不採信，
+      // 避免有人用超大 seq 讓之後的真快照全被客戶端當舊訊息丟掉。
+      if (msg.type === 'state_sync') {
+        const room = rooms.get(currentRoom);
+        if (!room) {
+          sendError('房間不存在，無法同步狀態');
+          return;
+        }
+        if (!msg.state || typeof msg.state !== 'object' || Array.isArray(msg.state)) {
+          sendError('state_sync 需要 state 物件（完整狀態快照）');
+          return;
+        }
+        room.state = msg.state;
+        room.seq += 1;
+        room.stateSenderFaction = currentFaction;
+        broadcast(
+          currentRoom,
+          {
+            type: 'state_sync',
+            roomCode: currentRoom,
+            seq: room.seq,
+            state: room.state,
+            senderFaction: currentFaction,
+          },
+          ws,
+        );
+        // 回 ack 告訴發送者這份快照的 seq，發送者才知道自己的序號推進到哪。
+        try {
+          ws.send(JSON.stringify({ type: 'state_ack', roomCode: currentRoom, seq: room.seq }));
+        } catch {
+          // 忽略
+        }
+        return;
+      }
+      // 第十一輪：玩家行動（增量同步）。驗證 actionType 形狀後廣播給其他人，
+      // payload 原樣轉發（行動內容由遊戲端解讀，伺服器不猜語意）。
+      if (msg.type === 'action') {
+        const ok =
+          typeof msg.actionType === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(msg.actionType);
+        if (!ok) {
+          sendError('action 需要合法的 actionType（1–64 字元英數／底線／連字號）');
+          return;
+        }
+        broadcast(
+          currentRoom,
+          {
+            type: 'action',
+            roomCode: currentRoom,
+            actionType: msg.actionType,
+            payload: msg.payload ?? null,
+            senderFaction: currentFaction,
+          },
+          ws,
+        );
+        return;
+      }
+      // 第十一輪：新加入者（或重連者）主動要目前的完整狀態快照。
+      if (msg.type === 'state_request') {
+        sendSnapshot(currentRoom);
         return;
       }
       if (msg.type === 'march') {

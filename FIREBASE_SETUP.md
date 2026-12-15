@@ -31,15 +31,23 @@ Muse 不會代建專案，也不會接觸 Alan 的 Google 密碼。
 
 5. **貼上 Firestore 規則**（只讓本人讀寫自己的存檔）
    - 「Firestore Database」→「規則」分頁，貼上下面的規則後按「發布」。
-   - 這是**範例佔位**：路徑 `saves/{uid}` 表示每位玩家一個文件，
-     只有登入者本人（`request.auth.uid` 等於文件 id）能讀寫。
+   - 存檔路徑是 `users/{uid}/saves/{slotId}`（第十一輪接線的實際路徑）：
+     只有登入者本人（`request.auth.uid` 等於路徑裡的 uid）能讀寫自己的存檔。
+   - 雲端排行榜在 `leaderboard` 集合：任何人可讀前幾名（顯示排行榜用），
+     只有登入者能新增自己 uid 的成績，不能改／刪別人的。
 
    ```
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
-       match /saves/{uid} {
+       match /users/{uid}/saves/{slotId} {
          allow read, write: if request.auth != null && request.auth.uid == uid;
+       }
+       match /leaderboard/{entryId} {
+         allow read: if true;
+         allow create: if request.auth != null
+           && request.resource.data.uid == request.auth.uid;
+         allow update, delete: if false;
        }
      }
    }
@@ -59,10 +67,13 @@ Muse 不會代建專案，也不會接觸 Alan 的 Google 密碼。
    - **絕對不要**把 Google 密碼、服務帳戶金鑰（service account key）之類的密鑰貼進任何檔案。
 
 7. **告訴 Muse**
-   - 貼好 config 後跟 Muse 說一聲，Muse 會把 Firebase SDK 接線
-     （Google 登入按鈕、上傳／下載存檔），並實際測試一次上傳與下載。
-   - 在接線完成之前，即使填了 config，遊戲仍只存本機，畫面會誠實顯示尚未完成，
-     不會假裝上傳成功。
+   - 第十一輪已把 Firebase SDK 接線完成：填好 config 後，遊戲會在第一次
+     用到雲端時從 Google 官方 CDN 載入 SDK、跳 Google 登入視窗，
+     把存檔寫進 `users/{uid}/saves/{slotId}`，排行榜寫進 `leaderboard` 集合。
+   - 貼好 config 後跟 Muse 說一聲，Muse 會陪你實際測試一次
+     上傳／下載／排行榜（在那之前沒有實測過你的專案，不會假裝已驗證）。
+   - config 只要 `apiKey`、`authDomain`、`projectId` 三個欄位就夠了；
+     `storageBucket`、`messagingSenderId`、`appId` 不用貼。
 
 ## 未設定時會怎樣？
 
