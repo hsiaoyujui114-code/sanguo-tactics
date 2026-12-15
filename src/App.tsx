@@ -3,6 +3,7 @@ import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { buildCityDefenders, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { ensurePlayerStartingGarrison } from './utils/startingGarrison';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
 import { GeneralsPanel } from './components/GeneralsPanel';
@@ -449,7 +450,23 @@ export function App() {
         finalGens = [...finalGens.filter((g) => g.id !== gen.id), gen];
       }
     }
-    const finalPlayerCity = finalNodes.find((n) => n.owner === cfg.playerFaction) || playerCity;
+    // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 5.5 萬，
+    // 補的兵同兵種進總兵池）。劇本／自創地圖套用完才做，快速／戰役／劇情／大亂鬥都成立。
+    const starting = ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction);
+    finalNodes = starting.nodes;
+    finalEcon = starting.economies as typeof initEcon;
+    if (starting.cityId) {
+      // 我方武將若沒落點（例：群雄開局原本零城），駐進主城，才出得了兵。
+      finalGens = finalGens.map((g) =>
+        g.owned && g.faction === cfg.playerFaction && !g.cityId
+          ? { ...g, cityId: starting.cityId }
+          : g,
+      );
+    }
+    const finalPlayerCity =
+      finalNodes.find((n) => n.id === starting.cityId) ||
+      finalNodes.find((n) => n.owner === cfg.playerFaction) ||
+      playerCity;
     // 第八輪：防禦預案按實際駐守重建（劇本移將後預案不再指向別城的武將）
     if (finalPlayerCity) {
       const stationedIds = finalGens
@@ -485,6 +502,9 @@ export function App() {
       `開局成功！房間代碼：${cfg.roomCode}｜模式：${
         cfg.mode === 'battle_royale' ? '大亂鬥（即時無等待）' : '快速遊戲（回合制）'
       }｜勢力：${FACTION_META[cfg.playerFaction].name}｜AI難度：${cfg.difficulty === 'easy' ? '簡單' : cfg.difficulty === 'hard' ? '困難' : '普通'}${scenarioObjective ? `｜劇本目標：${scenarioObjective}` : ''}`,
+      ...(starting.cityName
+        ? [`我方主城${starting.cityName}守軍 ${formatTroopsWithUnit(starting.garrisonTotal)}（開局至少一城超過五萬）。`]
+        : []),
     ]);
 
     if (cfg.storyMode) {

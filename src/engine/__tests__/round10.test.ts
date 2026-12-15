@@ -291,6 +291,6 @@ describe('怎麼玩介紹', () => {
     expect(board).toContain('HowToPlayModal');
     expect(board).toContain('全體攻擊');
     expect(board).toContain('部分攻擊');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v4');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v5');
   });
 });
