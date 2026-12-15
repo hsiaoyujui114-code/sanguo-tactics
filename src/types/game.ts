@@ -3,7 +3,16 @@ export type FactionId = 'wei' | 'shu' | 'wu' | 'qun' | 'nanman' | 'neutral';
 export type GameMode = 'quick' | 'battle_royale';
 // 第七輪
 export type Difficulty = 'easy' | 'normal' | 'hard';
-export type ScenarioId = 'guandu' | 'chibi' | 'yiling' | 'wuzhangyuan';
+// 第十一輪新增：黃巾之亂 huangjin／董卓討伐 dongzhuo／荊州爭奪 jingzhou／北伐後期 beifa
+export type ScenarioId =
+  | 'guandu'
+  | 'chibi'
+  | 'yiling'
+  | 'wuzhangyuan'
+  | 'huangjin'
+  | 'dongzhuo'
+  | 'jingzhou'
+  | 'beifa';
 export type BuildingId = 'barracks' | 'farm' | 'market' | 'arrowTower' | 'wall';
 export type CityBuildings = Partial<Record<BuildingId, number>>;
 
@@ -292,6 +301,10 @@ export interface BattleState {
   encirclementMult: number; // 圍攻傷害倍率（1 + 0.1 × (面數 − 1)，上限 1.3）
   surrenderedGeneralIds: string[]; // 第六輪：勸降成功、當場投降的武將（戰後必定俘虜，不經隨機判定）
   windDirection?: 'east' | 'west' | 'calm'; // 第七輪水戰風向
+  siegeEngineId?: string; // 第十一輪攻城器械（進攻選擇時選，戰鬥中施放一次）
+  shipTypeId?: string; // 第十一輪船種（水戰進攻選擇時選）
+  siegeEngineUsed?: boolean;
+  fireShipUsed?: boolean;
   isNaval?: boolean; // 第七輪水戰（河川主題）
   replaySteps?: unknown[]; // 第七輪完整回放步驟（型別見 utils/round7 ReplayStep）
   turn: number;
@@ -440,4 +453,5 @@ export interface RoomConfig {
   scenarioTargetCityIds?: string[]; // 第八輪：依玩家勢力調整後的劇本目標城
   useCustomMap?: boolean; // 第七輪自創地圖
   useCustomGeneral?: boolean; // 第七輪自創武將加入開局
+  storyMode?: boolean; // 第十一輪劇情模式（開局對話選擇影響金糧名聲士氣）
 }

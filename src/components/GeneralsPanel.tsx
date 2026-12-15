@@ -6,6 +6,7 @@ import { canLearnStratagem, getMaxStratagemSlots, STRATAGEMS, STRATAGEM_MAP } fr
 import { formatTroops } from '../utils/format';
 import { generalLocationLabel, isGeneralTransferring } from '../utils/transfer';
 import { GeneralAvatar } from './GeneralAvatar';
+import { learnableStratagemsFor, stratagemLearnLevel } from '../utils/round11';
 import { FactionEconomy, GameMode, General, MapNode } from '../types/game';
 
 const GENERAL_NAME_MAP: Record<string, string> = Object.fromEntries(
@@ -171,7 +172,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
                   <div className="sub-title">
                     計謀裝備（{g.equippedStratagems.length}/{maxSlots} 格｜智力門檻 50/70/85/92）
                   </div>
-                  <div className="hint-text">點按為此武將裝備／卸下計謀（戰鬥中才能施放，★為專屬計謀）。</div>
+                  <div className="hint-text">點按為此武將裝備／卸下計謀（戰鬥中才能施放，★為專屬計謀）。升級成長：Lv5/10/15/20 解鎖更高階計謀學習（智力門檻 50/70/85/92），現在可學：{learnableStratagemsFor(g).map((s) => `${s.name}(Lv${stratagemLearnLevel(s.id)})`).join('、') || '無（等級或計謀格不足）'}。神兵名馬在商店購買後於下方裝備，數值直接加到武將身上。</div>
                   <div className="btn-wrap">
                     {STRATAGEMS.filter((s) => canLearnStratagem(g.id, g.stats.zhi, s.id)).map((s) => {
                       const eq = g.equippedStratagems.includes(s.id);

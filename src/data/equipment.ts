@@ -106,6 +106,60 @@ export const EQUIPMENT_LIST: EquipmentDefinition[] = [
     statBonus: { zhi: 6 },
     effectDesc: '無視天氣放火／水／霧',
   },
+  // ===== 第十一輪新增神兵／名馬／兵書（數值皆為本輪新增，不動既有裝備）=====
+  // statBonus 走 combat.ts getEffectiveStats 真實生效（weapon／horse／book 三欄），
+  // moveBonus 走 combat.ts 移動力計算；effectDesc 與實際數值一致，不寫假效果。
+  {
+    id: 'cixiong',
+    name: '雌雄雙股劍',
+    slot: 'weapon',
+    costGold: 860,
+    statBonus: { wu: 6, mei: 6 },
+    effectDesc: '武 +6、魅力 +6（劉備雙劍，仁義之威）',
+  },
+  {
+    id: 'qixing',
+    name: '七星寶刀',
+    slot: 'weapon',
+    costGold: 900,
+    statBonus: { wu: 8, zhi: 4 },
+    effectDesc: '武 +8、智 +4（王允獻刀刺董卓的寶刀）',
+  },
+  {
+    id: 'wuzhui',
+    name: '烏騅馬',
+    slot: 'horse',
+    costGold: 820,
+    statBonus: { wu: 5 },
+    moveBonus: 2,
+    effectDesc: '武 +5、移速 +2（西楚霸王的烏騅，疾如風）',
+  },
+  {
+    id: 'zhaoye',
+    name: '照夜玉獅子',
+    slot: 'horse',
+    costGold: 840,
+    statBonus: { tong: 5, mei: 5 },
+    moveBonus: 2,
+    effectDesc: '統 +5、魅力 +5、移速 +2（趙雲的白馬，夜行如晝）',
+  },
+  {
+    id: 'liutao',
+    name: '六韜',
+    slot: 'book',
+    costGold: 980,
+    statBonus: { tong: 8, zhi: 6 },
+    effectDesc: '統 +8、智 +6（姜太公兵書，文韜武略）',
+  },
+  {
+    id: 'weiliao',
+    name: '尉繚子',
+    slot: 'book',
+    costGold: 940,
+    statBonus: { tong: 6, zhi: 8 },
+    effectDesc: '統 +6、智 +8（戰國兵家名著，治軍用兵）',
+  },
+
   // 國寶（專用 treasure 欄，不佔兵書欄）
   {
     id: 'yuxi',

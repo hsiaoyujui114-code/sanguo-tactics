@@ -19,6 +19,7 @@ import {
 } from '../types/game';
 import {
   calculatePhysicalDamage,
+  combinedDefensePointsFor,
   calculateStratagemChance,
   getEffectiveStats,
   getFormationAttackMult,
@@ -29,60 +30,9 @@ import {
   hasActiveBond,
   manhattan,
 } from './combat';
+import { generateBattleTerrain } from '../utils/battleTerrain';
 
-export function generateBattleTerrain(
-  gridSize: 8 | 10,
-  isSiege: boolean,
-  theme: 'plain' | 'river' | 'mountain' | 'siege' = 'plain'
-): TerrainType[][] {
-  const grid: TerrainType[][] = Array.from({ length: gridSize }, () =>
-    Array.from({ length: gridSize }, () => 'plain' as TerrainType)
-  );
-
-  if (isSiege) {
-    // Column 6 is the city wall/gate line in 10x10 siege
-    const wallCol = gridSize - 4;
-    for (let y = 0; y < gridSize; y++) {
-      grid[y][wallCol] = 'wall';
-    }
-    // Some tactical forests/mountains outside wall
-    grid[1][2] = 'forest';
-    grid[2][2] = 'forest';
-    grid[gridSize - 2][3] = 'mountain';
-    grid[gridSize - 3][3] = 'forest';
-    grid[4][3] = 'plain';
-    grid[5][3] = 'plain';
-    return grid;
-  }
-
-  // 8x8 Field Battle terrain by theme
-  if (theme === 'river') {
-    for (let y = 0; y < gridSize; y++) {
-      grid[y][3] = y === 2 || y === 5 ? 'plain' : 'water';
-      grid[y][4] = y === 2 || y === 5 ? 'plain' : 'water';
-    }
-    grid[1][1] = 'forest';
-    grid[6][6] = 'forest';
-  } else if (theme === 'mountain') {
-    const mts = [
-      [2, 1], [2, 2], [3, 2], [5, 4], [5, 5], [4, 6], [1, 5], [6, 2],
-    ];
-    for (const [x, y] of mts) {
-      if (y < gridSize && x < gridSize) grid[y][x] = 'mountain';
-    }
-    grid[3][4] = 'forest';
-    grid[4][3] = 'forest';
-  } else {
-    // Balanced plain + forests + hills + pond
-    const forests = [[2, 2], [2, 3], [5, 4], [5, 5], [3, 6]];
-    const mountains = [[4, 1], [3, 4], [6, 2]];
-    const waters = [[4, 5], [4, 6]];
-    for (const [x, y] of forests) grid[y][x] = 'forest';
-    for (const [x, y] of mountains) grid[y][x] = 'mountain';
-    for (const [x, y] of waters) grid[y][x] = 'water';
-  }
-  return grid;
-}
+export { generateBattleTerrain };
 
 // 第五輪：每格高度 0 低地／1 平地／2 高地，與 terrain 對齊。
 // 山地格一定是高地（2），城牆 1，水域 0；其餘格用座標雜湊決定 0 或 1，
@@ -1882,25 +1832,19 @@ naval
 );
 }
 
-/** 每位敵將的防禦點：兵力 × 兵種防禦 × 統率 × 地形 × 陣型 × 士氣 × 水戰。 */
+/** 每位敵將的防禦點：用 combat 的共用公式，與進攻選擇視窗同一套算法。 */
 function combinedDefensePoints(state: BattleState, unit: BattleUnit): number {
-const def = UNIT_MAP[unit.unitId];
-if (!def) return 0;
-const stats = getEffectiveStats(unit, state.units);
-const terrain = state.terrain[unit.y]?.[unit.x]?? 'plain';
-let terrainBonus = TERRAIN_INFO[terrain].defBonus;
-if (terrain === 'water' && def.category === 'navy') terrainBonus = 0.3;
-let naval = 1;
-if ((state.isNaval || terrain === 'water') && def.category === 'navy') naval = 1.1;
-return (
-(unit.troops / 1000) *
-def.def *
-((50 + stats.tong * 0.5) / 100) *
-(1 + terrainBonus) *
-getFormationDefenseMult(unit.formation, def.category, unit.equipment.book === 'sunzi') *
-getMoraleDefenseFactor(unit) *
-naval
-);
+  const stats = getEffectiveStats(unit, state.units);
+  return combinedDefensePointsFor({
+    troops: unit.troops,
+    unitId: unit.unitId,
+    tong: stats.tong,
+    formation: unit.formation,
+    terrain: state.terrain[unit.y]?.[unit.x] ?? 'plain',
+    morale: unit.morale,
+    hasSunzi: unit.equipment.book === 'sunzi',
+    isNavalBattle: Boolean(state.isNaval),
+  });
 }
 
 function combinedEligibility(
@@ -1923,6 +1867,82 @@ else eligible.push(u);
 return { eligible, excluded};
 }
 
+
+export interface CombinedAttackAvailability {
+  /** 按鈕能不能點開預覽（部分攻擊不含勾選人數，勾選在預覽裡判定） */
+  canOpen: boolean;
+  reasons: string[];
+  /** 按鈕上顯示的短原因（能用時為 null），例如「本回合已用過」「無人可參戰」 */
+  shortReason: string | null;
+  cooldownRemaining: number;
+  eligibleCount: number;
+}
+
+/**
+ * 合擊按鈕可用狀態（第十一輪小修）：全體／部分攻擊按鈕共用同一份判定，
+ * 不能用時按鈕直接停用並寫短原因，不再部分攻擊看起來能點、進預覽才被擋。
+ * 預覽 previewCombinedAttack 也讀這份原因，再加上部分攻擊的勾選判定。
+ */
+export function combinedAttackAvailability(
+  state: BattleState,
+  side: 'attacker' | 'defender',
+  mode: CombinedAttackMode
+): CombinedAttackAvailability {
+  const rules = COMBINED_ATTACK_RULES[mode];
+  const reasons: string[] = [];
+  let shortReason: string | null = null;
+  const mark = (reason: string, short: string) => {
+    reasons.push(reason);
+    if (!shortReason) shortReason = short;
+  };
+  if (state.finished) mark('戰鬥已結束', '戰鬥已結束');
+  if (state.duel) mark('單挑進行中，先打完單挑', '單挑中');
+  if (state.activeSide !== side) mark('現在不是我方回合', '敵軍回合');
+
+  const lastTurn =
+    mode === 'all' ? state.lastAllOutAttackTurn?.[side] : state.lastPartialAttackTurn?.[side];
+  const cooldownRemaining =
+    lastTurn === undefined ? 0 : Math.max(0, rules.cooldownRounds - (state.turn - lastTurn));
+  if (cooldownRemaining > 0) {
+    if (mode === 'all') {
+      mark(`全體攻擊冷卻中，還要等 ${cooldownRemaining} 回合`, `冷卻 ${cooldownRemaining} 回合`);
+    } else {
+      mark('部分攻擊本回合已用過，下回合可再用', '本回合已用過');
+    }
+  }
+
+  const { eligible } = combinedEligibility(state, side, rules.staminaCost);
+  const minEligible = mode === 'all' ? 2 : 3;
+  if (eligible.length < minEligible) {
+    const short = eligible.length === 0 ? '無人可參戰' : '人數不足';
+    if (mode === 'all') {
+      mark(`全體攻擊需要至少 2 位可參戰武將（現在 ${eligible.length} 位）`, short);
+    } else if (eligible.length === 0) {
+      mark('無人可參戰（現在 0 位可參戰武將）', short);
+    } else {
+      mark(
+        `部分攻擊需要至少 3 位可參戰武將才能勾一部分（現在 ${eligible.length} 位，請用全體攻擊或普攻）`,
+        short
+      );
+    }
+  }
+
+  const targetsRaw = state.units.filter(
+    (u) => u.side !== side && u.troops > 0 && !u.status.hidden
+  );
+  if (targetsRaw.length === 0) {
+    mark('沒有看得到的敵軍可以打（伏兵未現身不算）', '無敵軍可打');
+  }
+
+  return {
+    canOpen: reasons.length === 0,
+    reasons,
+    shortReason: reasons.length === 0 ? null : shortReason,
+    cooldownRemaining,
+    eligibleCount: eligible.length,
+  };
+}
+
 /**
 * 合擊預覽（不改狀態）：參戰人物、攻擊力、敵方防禦力、陣剋、預估傷害全算好，
 * 玩家看懂判定再按；AI 決策也讀同一份預覽，不另寫一套黑箱公式。
@@ -1935,35 +1955,18 @@ mode: CombinedAttackMode,
 selectedUnitIds?: string[]
 ): CombinedAttackPreview {
 const rules = COMBINED_ATTACK_RULES[mode];
-const reasons: string[] = [];
-if (state.finished) reasons.push('戰鬥已結束');
-if (state.duel) reasons.push('單挑進行中，先打完單挑');
-if (state.activeSide!== side) reasons.push('現在不是我方回合');
-
-const lastTurn =
-mode === 'all'
-? state.lastAllOutAttackTurn?.[side]
-: state.lastPartialAttackTurn?.[side];
-const cooldownRemaining =
-lastTurn === undefined? 0: Math.max(0, rules.cooldownRounds - (state.turn - lastTurn));
-if (cooldownRemaining > 0) {
-reasons.push(
-mode === 'all'
-? `全體攻擊冷卻中，還要等 ${cooldownRemaining} 回合`
-: '部分攻擊本回合已用過，下回合可再用'
-);
-}
+// 按鈕可用狀態與預覽共用同一份原因（冷卻／人數／回合），預覽再加勾選判定
+const availability = combinedAttackAvailability(state, side, mode);
+const reasons: string[] = [...availability.reasons];
+const cooldownRemaining = availability.cooldownRemaining;
 
 const { eligible, excluded} = combinedEligibility(state, side, rules.staminaCost);
 let chosen: BattleUnit[] = [];
 if (mode === 'all') {
 chosen = eligible;
-if (eligible.length < 2) reasons.push(`全體攻擊需要至少 2 位可參戰武將（現在 ${eligible.length} 位）`);
 } else {
 const picked = new Set(selectedUnitIds?? []);
 chosen = eligible.filter((u) => picked.has(u.id));
-if (eligible.length < 3)
-reasons.push(`部分攻擊需要至少 3 位可參戰武將才能勾一部分（現在 ${eligible.length} 位，請用全體攻擊或普攻）`);
 if (chosen.length < 2) reasons.push(`部分攻擊要勾選至少 2 位武將（現在勾了 ${chosen.length} 位）`);
 if (eligible.length >= 2 && chosen.length >= eligible.length)
 reasons.push('勾滿全部武將就是全體攻擊，請改按「全體攻擊」或少勾一位');
@@ -1972,7 +1975,6 @@ reasons.push('勾滿全部武將就是全體攻擊，請改按「全體攻擊」
 const targetsRaw = state.units.filter(
 (u) => u.side!== side && u.troops > 0 &&!u.status.hidden
 );
-if (targetsRaw.length === 0) reasons.push('沒有看得到的敵軍可以打（伏兵未現身不算）');
 
 const participants: CombinedAttackParticipant[] = chosen.map((u) => {
 const stats = getEffectiveStats(u, state.units);

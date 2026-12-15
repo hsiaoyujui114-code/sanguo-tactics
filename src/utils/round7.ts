@@ -165,6 +165,10 @@ export function difficultyParams(d: Difficulty | undefined): {
   aiEncircles: boolean;
   aiAttacksPlayer: boolean;
   aiGeneralsPerAttack: number;
+  // 第十一輪新增旗標（不改既有數值）：困難 AI 會用合擊、會變陣剋制玩家陣型
+  // （決策邏輯見 utils/round11.ts hardAiBattleDecision）。簡單／普通皆 false。
+  aiUsesCombined: boolean;
+  aiCounterFormation: boolean;
 } {
   switch (d) {
     case 'easy':
@@ -175,6 +179,8 @@ export function difficultyParams(d: Difficulty | undefined): {
         aiEncircles: false,
         aiAttacksPlayer: false,
         aiGeneralsPerAttack: 1,
+        aiUsesCombined: false,
+        aiCounterFormation: false,
       };
     case 'hard':
       return {
@@ -184,6 +190,8 @@ export function difficultyParams(d: Difficulty | undefined): {
         aiEncircles: true,
         aiAttacksPlayer: true,
         aiGeneralsPerAttack: 3,
+        aiUsesCombined: true,
+        aiCounterFormation: true,
       };
     default: // normal 或未設定
       return {
@@ -193,6 +201,8 @@ export function difficultyParams(d: Difficulty | undefined): {
         aiEncircles: false,
         aiAttacksPlayer: true,
         aiGeneralsPerAttack: 2,
+        aiUsesCombined: false,
+        aiCounterFormation: false,
       };
   }
 }

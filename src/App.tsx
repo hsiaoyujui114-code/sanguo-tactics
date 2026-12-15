@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
 import { HowToPlayModal } from './components/HowToPlayModal';
-import { validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { buildCityDefenders, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
 import { GeneralsPanel } from './components/GeneralsPanel';
@@ -22,6 +22,11 @@ import { isBgmEnabled, isBgmPlaying, isSoundEnabled, playSound, setBgmEnabled, s
 import { BUILDINGS, SCENARIOS } from './data/round7';
 import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, mergeAchievementProgress, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
+import { STORY_CHAPTERS, SIEGE_ENGINES, SEASON_NAMES } from './data/round11';
+import { applyStoryChoice, seasonForTurn, seasonEffects, hardAiBattleDecision } from './utils/round11';
+import { loadUiSettings, applyUiSettings } from './utils/uiSettings';
+import { addLocalScore } from './utils/leaderboard';
+import { shouldApplySeq } from './utils/multiplayer';
 import { listBattleReports, loadStats, recordBattleReport, recordBattleResult, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
 import {
@@ -126,6 +131,8 @@ export function App() {
   // 第四輪新功能：教學／存檔／戰績視窗、音效開關、連線在線人數
   const [showTutorial, setShowTutorial] = useState<boolean>(false);
   const [showHowTo, setShowHowTo] = useState<boolean>(false); // 第十輪怎麼玩
+  const [storyChapterId, setStoryChapterId] = useState<string | null>(null); // 第十一輪劇情模式待選章節
+  const mpSeqRef = useRef(0); // 第十一輪連線狀態同步 seq 去重
   const [attackSetup, setAttackSetup] = useState<{ originId: string; targetId: string } | null>(null); // 第十輪進攻選擇
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
   const [saves, setSaves] = useState<SaveSlotInfo[]>([]);
@@ -142,6 +149,7 @@ export function App() {
   const [encirclementWins, setEncirclementWins] = useState(0);
   const [surrenderCount, setSurrenderCount] = useState(0);
   const gameRecordedRef = useRef(false);
+  useEffect(() => { applyUiSettings(loadUiSettings()); }, []); // 第十一輪字體/速度設定
 
   // March composer state
   // 第六輪：出征可以帶多位武將（最多 5 位），不再只能派一個領軍
@@ -282,6 +290,22 @@ export function App() {
               },
             ]);
           }
+          return;
+        }
+        if ((data.type === 'state_sync' || data.type === 'state_snapshot') && data.state && typeof data.state === 'object') {
+          const seq = typeof data.seq === 'number' ? data.seq : 0;
+          if (seq > 0 && !shouldApplySeq(mpSeqRef.current, seq)) return;
+          if (seq > 0) mpSeqRef.current = seq;
+          const s = data.state as { nodes?: MapNode[]; generals?: General[]; economies?: Record<FactionId, FactionEconomy>; turn?: number };
+          if (Array.isArray(s.nodes)) setNodes(s.nodes);
+          if (Array.isArray(s.generals)) setGenerals(s.generals);
+          if (s.economies) setEconomies(s.economies);
+          if (typeof s.turn === 'number') setTurn(s.turn);
+          pushLog('【連線】已同步同房間玩家的戰局狀態。');
+          return;
+        }
+        if (data.type === 'action' && data.action && typeof data.action === 'object') {
+          pushLog(`【連線】同房間玩家行動：${String((data.action as { actionType?: string }).actionType ?? '行動')}`);
           return;
         }
         if (data.type === 'battle_result' && typeof data.targetNodeId === 'string') {
@@ -463,6 +487,10 @@ export function App() {
       }｜勢力：${FACTION_META[cfg.playerFaction].name}｜AI難度：${cfg.difficulty === 'easy' ? '簡單' : cfg.difficulty === 'hard' ? '困難' : '普通'}${scenarioObjective ? `｜劇本目標：${scenarioObjective}` : ''}`,
     ]);
 
+    if (cfg.storyMode) {
+      const chapter = STORY_CHAPTERS.find((c) => c.scenarioId === cfg.scenarioId) ?? STORY_CHAPTERS[0];
+      setStoryChapterId(chapter.id);
+    } else setStoryChapterId(null);
     brSecRef.current = 0;
     gameRecordedRef.current = false;
     disconnectWs();
@@ -572,9 +600,17 @@ export function App() {
         score: playerEcon?.score ?? playerEcon?.kills ?? 0,
       })
     );
+    addLocalScore({ name: FACTION_META[playerFaction].name, faction: playerFaction, score: (playerEcon?.score ?? 0) + (playerEcon?.kills ?? 0) + nodes.filter((n) => n.owner === playerFaction).length * 1000, cities: nodes.filter((n) => n.owner === playerFaction).length, turns: turn, date: new Date().toISOString() });
     playSound(won ? 'victory' : 'defeat');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [winnerBanner]);
+
+  // 第十一輪真人連線：回合變化時廣播完整狀態快照給同房間玩家（沒連線時 broadcastWs 自動略過）
+  useEffect(() => {
+    if (!config || turn <= 1) return;
+    broadcastWs({ type: 'state_sync', state: { nodes, generals, economies, turn } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turn]);
 
   // 第四輪：快速遊戲每回合結束自動存檔（大亂鬥行軍多、狀態變化快，不自動存，只手動存）
   useEffect(() => {
@@ -737,44 +773,10 @@ export function App() {
             }))
           : [{ general: makeMilitiaGeneral(), unitId: atkUnitId, troops: Math.max(1, atkTroops), formation: atkFormation }];
 
-    // 第八輪守城一致性：守方武將＝實際駐守該城的武將（cityId 相符、未行軍、未被俘，最多 5 位），
-    // 兵力＝城池守軍總量精確分配，總量不超過城兵；無駐將時只有守城民兵隊帶城兵出戰，
-    // 不再從總池抽兵、也不再把別城武將瞬移來守（實測襄陽 5 將 0.43萬卻只出 2 隊合計 1萬）。
+    // 第八輪守城一致性＋第十一輪共用組建：守軍照 buildCityDefenders 出戰，
+    // 與進攻選擇視窗的防禦力預估同一份守將／兵種／兵力／陣型，數字對得起來。
     const defPreset = targetNode.defensePreset;
-    const garrisonEntries = Object.entries(targetNode.garrisonTroops).filter(([, c]) => c > 0);
-    const garrisonTotal = garrisonEntries.reduce((sum, [, c]) => sum + c, 0);
-    const stationedGens = generals
-      .filter(
-        (g) =>
-          g.faction === targetNode.owner &&
-          g.cityId === targetNode.id &&
-          !g.transfer &&
-          !g.capturedBy &&
-          g.owned
-      )
-      .sort((a, b) => b.stats.tong + b.stats.wu - (a.stats.tong + a.stats.wu))
-      .slice(0, 5);
-    const defTotal = Math.min(garrisonTotal, defPreset.maxTroops || garrisonTotal);
-    let defenders: BattleArmyMember[];
-    if (stationedGens.length > 0 && defTotal > 0) {
-      const split = splitTroops(defTotal, stationedGens.length);
-      defenders = stationedGens.map((g, idx) => ({
-        general: g,
-        // 兵種按城內守軍組成輪流分配，不再全隊變同一種
-        unitId: garrisonEntries[idx % garrisonEntries.length]?.[0] || 't1_militia',
-        troops: Math.max(1, split[idx]),
-        formation: 'yulin' as FormationId,
-      }));
-    } else {
-      defenders = [
-        {
-          general: makeMilitiaGeneral(),
-          unitId: garrisonEntries[0]?.[0] || 't1_militia',
-          troops: Math.max(1, defTotal),
-          formation: 'yulin' as FormationId,
-        },
-      ];
-    }
+    const defenders: BattleArmyMember[] = buildCityDefenders(targetNode, generals);
 
     // #65：挾天子出征士氣 +5（EMPEROR_HOLDER_BONUS.moraleBonus）：開戰時持有天子的勢力全軍士氣 +5
     const emperorMorale = (f: FactionId) =>
@@ -1772,7 +1774,8 @@ export function App() {
   targetNode: MapNode,
   assignments: AttackAssignment[],
   formation: FormationId,
-  bypass: boolean
+  bypass: boolean,
+  extras?: { siegeEngineId?: string; shipTypeId?: string }
   ) => {
   if (originNode.owner!== playerFaction || targetNode.owner === playerFaction) return;
   if (
@@ -1809,8 +1812,11 @@ export function App() {
   .filter((g): g is General => Boolean(g));
   const totalTroops = validation.totalTroops;
   const supply = supplyStatus({ troops: totalTroops, distance: 1, food: playerEcon.food});
+  const siegeEngine = SIEGE_ENGINES.find((e) => e.id === extras?.siegeEngineId);
+  if (siegeEngine && playerEcon.gold < siegeEngine.costGold) { pushLog(`【攻城器械】金幣不足建造${siegeEngine.name}（需 ${siegeEngine.costGold} 金）。`); return; }
   if (!consumeAp(1)) return;
   setAttackSetup(null);
+  if (siegeEngine) setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - siegeEngine.costGold } }));
   setEconomies((prev) => {
   const pool = {...prev[playerFaction].troopPool};
   for (const [unitId, sum] of Object.entries(validation.troopsByUnit)) {
@@ -1939,6 +1945,7 @@ export function App() {
   supply.moralePenalty,
   assignments.map((a) => ({...a, formation}))
   );
+  if (extras?.siegeEngineId || extras?.shipTypeId) setBattle((prev) => prev ? { ...prev, siegeEngineId: extras.siegeEngineId, shipTypeId: extras.shipTypeId } : prev);
   }
   };
 
@@ -2201,7 +2208,7 @@ export function App() {
       setWeather(nextWeather);
       const ev = RANDOM_EVENT_TEMPLATES[Math.floor(Math.random() * RANDOM_EVENT_TEMPLATES.length)];
       setActiveEvent({ ...ev, remainingTurns: 2 });
-      pushLog(`【天氣切換】${WEATHER_INFO[nextWeather].name}｜【突發詞條】${ev.name}：${ev.desc}`);
+      pushLog(`【天氣切換】${SEASON_NAMES[seasonForTurn(nextTurn)]}季・${WEATHER_INFO[nextWeather].name}（${seasonEffects(seasonForTurn(nextTurn), nextWeather).desc}）｜【突發詞條】${ev.name}：${ev.desc}`);
       if (ev.id === 'huatuo') {
         setGenerals((prev) => prev.map((g) => ({ ...g, stamina: Math.min(g.maxStamina, g.stamina + 30) })));
       } else if (ev.id === 'treasure') {
@@ -2220,7 +2227,8 @@ export function App() {
     );
     const nextEcon = structuredClone(economies);
     const foodMult = activeEvent?.id === 'locust' ? 0.5 : 1.0;
-    const winterUpkeep = nextWeather === 'winter' ? 1.5 : 1.0;
+    const seasonFx = seasonEffects(seasonForTurn(nextTurn), nextWeather);
+    const winterUpkeep = Math.max(nextWeather === 'winter' ? 1.5 : 1.0, seasonFx.foodMult); // 第十一輪季節糧耗（冬×1.5、秋×0.8…）
     let playerFoodShort = false;
     let allyTradeGold = 0;
     for (const f of ['wei', 'shu', 'wu', 'qun'] as FactionId[]) {
@@ -2420,7 +2428,9 @@ export function App() {
           `【敵軍來襲】${FACTION_META[af].name} 軍進攻${target.owner === playerFaction ? '我方' : ''} ${target.name}！（${aiGens.map((g) => g.name).join('、')}，${formatTroopsWithUnit(troops)}，${decision.reason}）`
         );
         playSound('battle');
-        triggerBattle(target, af, aiGens.map((g) => g.id), unitId, troops, 'yulin', target.owner !== playerFaction, true, from.id, quickEncirclementSides(workingNodes, target.id, af, from.id));
+        const hardDecision = hardAiBattleDecision({ difficulty: config.difficulty ?? 'normal', aiAttackPower: troops / 100, playerDefensePower: targetGarrison / 100, aiGeneralCount: aiGens.length, combinedReady: true, playerFormation: 'yulin', aiFormation: 'yulin', hasStratagem: aiGens.some((g) => g.equippedStratagems.length > 0) });
+        if (config.difficulty === 'hard') pushLog(`【困難AI】${hardDecision.reason}`);
+        triggerBattle(target, af, aiGens.map((g) => g.id), unitId, troops, hardDecision.action === 'counter_formation' ? 'heyi' : 'yulin', target.owner !== playerFaction, true, from.id, quickEncirclementSides(workingNodes, target.id, af, from.id));
         if (target.owner === playerFaction) break; // 玩家被打就開戰了，本回合其他 AI 先等等
       }
     }
@@ -2717,7 +2727,7 @@ export function App() {
               )}
             </>
           )}
-          <span className="badge">天氣：{WEATHER_INFO[weather].name}</span>
+          <span className="badge">{SEASON_NAMES[seasonForTurn(turn)]}季・天氣：{WEATHER_INFO[weather].name}（{seasonEffects(seasonForTurn(turn), weather).desc}）</span>
           {holdsEmperor && (
             <span className="badge highlight">👑 挾天子・收入×{EMPEROR_HOLDER_BONUS.taxMult}</span>
           )}
@@ -3542,16 +3552,41 @@ export function App() {
               origin={origin}
               target={target}
               generals={ownedPlayerGenerals}
+              allGenerals={generals}
               nodes={nodes}
               troopPool={playerEcon.troopPool}
               initialFormation={marchFormation}
               onCancel={() => setAttackSetup(null)}
-              onConfirm={(assignments, formation, bypass) =>
-                handleLaunchAttack(origin, target, assignments, formation, bypass)
+              onConfirm={(assignments, formation, bypass, extras) =>
+                handleLaunchAttack(origin, target, assignments, formation, bypass, extras)
               }
             />
           );
         })()}
+{storyChapterId && (() => {
+        const chapter = STORY_CHAPTERS.find((c) => c.id === storyChapterId);
+        if (!chapter) return null;
+        return (
+          <div className="modal-overlay">
+            <div className="modal-card wide">
+              <div className="modal-header"><h3>📖 劇情模式：{chapter.title}</h3></div>
+              <p className="hint-text">{chapter.intro}</p>
+              {chapter.lines.map((l, i) => (<p key={i}><strong>{l.speaker}：</strong>{l.text}</p>))}
+              <div className="section-label">做一個選擇（影響金幣／糧食／名聲／士氣）</div>
+              <div className="btn-wrap">
+                {chapter.choices.map((choice) => (
+                  <button key={choice.id} className="btn-secondary" title={choice.desc} onClick={() => {
+                    const applied = applyStoryChoice({ gold: playerEcon.gold, food: playerEcon.food, reputation: playerEcon.reputation ?? 70, morale: 50 }, choice);
+                    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: applied.gold, food: applied.food, reputation: applied.reputation } }));
+                    pushLog(`【劇情】${chapter.title}｜${applied.log}`);
+                    setStoryChapterId(null);
+                  }}>{choice.label}（{choice.desc}）</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {saveLoadMode && (
         <SaveLoadModal
           mode={saveLoadMode}

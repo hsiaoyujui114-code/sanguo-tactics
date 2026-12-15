@@ -88,8 +88,17 @@ describe('第七輪資料表', () => {
     expect(ROUND7_EVENTS.map((e) => e.name)).toContain('黃巾起義');
   });
 
-  it('四個劇本的城池／武將 id 都真實存在於對應地圖與武將表', () => {
-    expect(SCENARIOS.map((s) => s.id)).toEqual(['guandu', 'chibi', 'yiling', 'wuzhangyuan']);
+  it('八個劇本的城池／武將 id 都真實存在於對應地圖與武將表（第十一輪新增四場）', () => {
+    expect(SCENARIOS.map((s) => s.id)).toEqual([
+      'guandu',
+      'chibi',
+      'yiling',
+      'wuzhangyuan',
+      'huangjin',
+      'dongzhuo',
+      'jingzhou',
+      'beifa',
+    ]);
     const generalIds = new Set(GENERAL_SEEDS.map((g) => g.id));
     for (const scenario of SCENARIOS) {
       const nodeIds = new Set(createMapNodes(scenario.mapPreset).map((n) => n.id));

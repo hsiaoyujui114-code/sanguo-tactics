@@ -1,9 +1,13 @@
-// 第八輪：武將頭像——74 位用網路下載的歷史畫像（data URL 寫在 portraitImages.ts，來源授權見 SOURCES.md），
-// 18 位無圖或圖片載入失敗時顯示第五輪本地 SVG 風格化頭像備用，不會空白。
+// 第八輪：武將頭像——74 位用網路下載的歷史畫像（data URL 寫在 portraitImages.ts，來源授權見 SOURCES.md）。
+// 第十一輪：18 位無自由授權歷史圖像者，改顯示本遊戲程式繪製頭像（generatedPortraits.ts，
+// SVG data URL，title/aria 標示 GENERATED_PORTRAIT_NOTE）；繪製圖也載入失敗時，
+// 才退回第五輪本地 SVG 風格化頭像備用，不會空白。
+// 優先順序：真實 portraitImages → generated 繪製頭像 → 原 SVG fallback。
 // 每位武將都有：勢力底色＋按主屬性分的頭飾（武＝角盔／統＝帥冠／智＝文士帽／政＝官帽／魅＝髮簪）
 // ＋名字＋雜湊決定的鬍鬚／膚色深淺，92 位全部有頭像。尺寸固定（size px），不會亂跳。
 import React, { useState } from 'react';
 import { hasPortrait, portraitUrl } from '../data/portraits';
+import { GENERATED_PORTRAITS, GENERATED_PORTRAIT_NOTE } from '../data/generatedPortraits';
 import type { FactionId, GeneralStats } from '../types/game';
 
 export const FACTION_AVATAR_COLORS: Record<string, { bg: string; bg2: string; accent: string }> = {
@@ -46,10 +50,23 @@ export const GeneralAvatar: React.FC<GeneralAvatarProps> = ({
   const firstChar = name.slice(0, 1);
   const secondChar = name.slice(1, 2);
   const [imgFailed, setImgFailed] = useState(false);
+  const [generatedFailed, setGeneratedFailed] = useState(false);
+  const imgStyle: React.CSSProperties = {
+    flex: 'none',
+    width: size,
+    height: size,
+    objectFit: 'cover',
+    borderRadius: Math.max(4, Math.round(size * 0.16)),
+    border: `2px solid ${c.accent}`,
+    boxSizing: 'border-box',
+    background: c.bg2,
+  };
+  // 1) 真實歷史畫像（74 位，既有顯示不變）
   if (hasPortrait(generalId) && !imgFailed) {
     return (
       <img
         className="gen-avatar gen-avatar-img"
+        data-portrait-source="historical"
         src={portraitUrl(generalId)}
         alt={title || name}
         title={title || name}
@@ -57,16 +74,27 @@ export const GeneralAvatar: React.FC<GeneralAvatarProps> = ({
         height={size}
         loading="lazy"
         onError={() => setImgFailed(true)}
-        style={{
-          flex: 'none',
-          width: size,
-          height: size,
-          objectFit: 'cover',
-          borderRadius: Math.max(4, Math.round(size * 0.16)),
-          border: `2px solid ${c.accent}`,
-          boxSizing: 'border-box',
-          background: c.bg2,
-        }}
+        style={imgStyle}
+      />
+    );
+  }
+  // 2) 本遊戲繪製頭像（18 位無自由授權歷史圖像者，標示來源）
+  const generatedUrl = GENERATED_PORTRAITS[generalId];
+  if (generatedUrl && !generatedFailed) {
+    const generatedLabel = `${title || name}（${GENERATED_PORTRAIT_NOTE}）`;
+    return (
+      <img
+        className="gen-avatar gen-avatar-img gen-avatar-generated"
+        data-portrait-source="generated"
+        src={generatedUrl}
+        alt={generatedLabel}
+        title={generatedLabel}
+        aria-label={generatedLabel}
+        width={size}
+        height={size}
+        loading="lazy"
+        onError={() => setGeneratedFailed(true)}
+        style={imgStyle}
       />
     );
   }
