@@ -73,8 +73,8 @@ function expectGuarantee(
 }
 
 describe('開局我方至少一城超過五萬', () => {
-  it('目標是 55000（> 五萬）', () => {
-    expect(PLAYER_STARTING_GARRISON_TARGET).toBe(55000);
+  it('目標是 90000（派 6 萬進攻、留 3 萬守城）', () => {
+    expect(PLAYER_STARTING_GARRISON_TARGET).toBe(90000);
   });
 
   it('快速遊戲：各勢力 × 各地圖都成立', () => {
@@ -105,18 +105,18 @@ describe('開局我方至少一城超過五萬', () => {
     }
   });
 
-  it('蜀漢標準圖：成都 4 萬補到 5.5 萬，補的兵同兵種進總兵池', () => {
+  it('蜀漢標準圖：成都 4 萬補到 9 萬，補的兵同兵種進總兵池', () => {
     const nodes = createMapNodes('standard_3k', false, 'shu');
     const econ = makeEconomies(QUICK_FACTIONS);
     const result = ensurePlayerStartingGarrison(nodes, econ, 'shu');
     expect(result.cityId).toBe('chengdu');
-    expect(result.garrisonTotal).toBe(55000);
-    expect(result.addedTroops).toBe(15000);
+    expect(result.garrisonTotal).toBe(90000);
+    expect(result.addedTroops).toBe(50000);
     expect(result.grantedCity).toBe(false);
     const poolBefore = Object.values(econ.shu.troopPool).reduce((s, c) => s + c, 0);
     const poolAfter = Object.values(result.economies.shu.troopPool).reduce((s, c) => s + c, 0);
-    // 池增量 = 補兵 15000 + 強弩兵池補到涵蓋城內（原本池 0）
-    expect(poolAfter - poolBefore).toBeGreaterThanOrEqual(15000);
+    // 池增量 = 補兵 50000 + 強弩兵池補到涵蓋城內（原本池 0）
+    expect(poolAfter - poolBefore).toBeGreaterThanOrEqual(50000);
     // AI 勢力不跟著調
     expect(result.economies.wei.troopPool).toEqual(econ.wei.troopPool);
     const weiBest = Math.max(
@@ -127,23 +127,24 @@ describe('開局我方至少一城超過五萬', () => {
     expect(garrisonSum(nodes.find((n) => n.id === 'chengdu')!)).toBe(40000);
   });
 
-  it('本來就超過五萬不亂加（董卓討伐選群雄：洛陽 7.28 萬）', () => {
+  it('劇本主城 7.28 萬也補到 9 萬（派五萬後還留得下守軍）', () => {
     const nodes = createMapNodes('standard_3k', false, 'qun');
     const applied = applyScenario(nodes, [], makeEconomies(QUICK_FACTIONS), 'dongzhuo', 'qun');
     const result = ensurePlayerStartingGarrison(applied.nodes, applied.economies, 'qun');
     expect(result.cityId).toBe('luoyang');
-    expect(result.garrisonTotal).toBe(72800);
-    expect(result.addedTroops).toBe(0);
+    expect(result.garrisonTotal).toBe(90000);
+    expect(result.addedTroops).toBe(17200);
+    expect(result.nodes.find((n) => n.id === 'luoyang')!.defensePreset.maxTroops).toBeGreaterThanOrEqual(90000);
   });
 
-  it('群雄快速遊戲原本零城：給中立中型城襄陽當主城並補到 5.5 萬', () => {
+  it('群雄快速遊戲原本零城：給中立中型城襄陽當主城並補到 9 萬', () => {
     for (const preset of ['standard_3k', 'river_naval', 'mountain_pass'] as QuickMapPreset[]) {
       const nodes = createMapNodes(preset, false, 'qun');
       expect(nodes.some((n) => n.owner === 'qun')).toBe(false);
       const result = ensurePlayerStartingGarrison(nodes, makeEconomies(QUICK_FACTIONS), 'qun');
       expect(result.grantedCity).toBe(true);
       expect(result.cityId).toBe('xiangyang');
-      expect(result.garrisonTotal).toBe(55000);
+      expect(result.garrisonTotal).toBe(90000);
     }
   });
 
@@ -151,8 +152,8 @@ describe('開局我方至少一城超過五萬', () => {
     const app = readSrc('../../App.tsx');
     expect(app).toContain('ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction)');
     const howto = readSrc('../../components/HowToPlayModal.tsx');
-    expect(howto).toContain('5.5 萬');
+    expect(howto).toContain('9 萬');
     const sw = readSrc('../../../public/sw.js');
-    expect(sw).toContain('sanguo-offline-v5');
+    expect(sw).toContain('sanguo-offline-v6');
   });
 });

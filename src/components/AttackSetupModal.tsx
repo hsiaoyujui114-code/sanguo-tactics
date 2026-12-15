@@ -7,6 +7,9 @@ import { FACTION_META } from '../data/maps';
 import { FORMATIONS, UNIT_MAP } from '../data/units';
 import {
   attackGeneralBlockReason,
+  ATTACK_RESERVE_TROOPS,
+  buildDispatchWithReserveAssignments,
+  findAttackPath,
   MAX_ATTACK_GENERALS,
   MIN_ASSIGNMENT_TROOPS,
   validateAttackAssignments,
@@ -91,6 +94,23 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
     setAssignments((prev) => [...prev, { generalId: general.id, unitId: pick.unitId, troops }]);
   };
 
+  // 第十三輪：一鍵派兵進攻（留守版）＋路線顯示。主城 9 萬按下去派 6 萬、
+  // 留 3 萬守城，不派成空城（Alan：進攻五萬人，守城也要人）。
+  const fullDispatch = useMemo(
+    () => buildDispatchWithReserveAssignments({ origin, generals, nodes, troopPool }),
+    [origin, generals, nodes, troopPool]
+  );
+  const fullDispatchTotal = fullDispatch.reduce((sum, a) => sum + a.troops, 0);
+  const originGarrisonTotal = Object.values(origin.garrisonTroops).reduce((sum, c) => sum + Math.max(0, c), 0);
+  const remainingGarrison = originGarrisonTotal - validation.totalTroops;
+  const attackPath = useMemo(
+    () => findAttackPath(nodes, origin.id, target.id, origin.owner),
+    [nodes, origin, target]
+  );
+  const routeText = attackPath
+    ? attackPath.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→')
+    : null;
+
   const updateAssignment = (generalId: string, patch: Partial<AttackAssignment>) => {
     setAssignments((prev) =>
       prev.map((a) => (a.generalId === generalId ? { ...a, ...patch } : a))
@@ -109,6 +129,9 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
           </button>
         </div>
         <div className="hint-text">
+          {routeText && attackPath && attackPath.length > 2
+            ? `路線：${routeText}（${attackPath.length - 1} 格，經我方城池行軍，糧耗照格數算）。`
+            : ''}
           {target.name} 現在是{FACTION_META[target.owner].name}的城，守軍約{' '}
           {formatTroopsWithUnit(validation.targetGarrisonTroops)}，城門 {target.gateHp}／城牆{' '}
           {target.wallHp}。先選大將和部隊，選好按「進攻{target.name}」才開打；
@@ -117,6 +140,20 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
 
         <div className="section-label" style={{ marginTop: 10 }}>
           1. 勾選出征大將（最多 {MAX_ATTACK_GENERALS} 位，已選 {assignments.length} 位）
+        </div>
+        <div className="btn-wrap" style={{ marginBottom: 8 }}>
+          <button
+            className="btn-danger btn-sm"
+            disabled={fullDispatchTotal === 0}
+            onClick={() => setAssignments(fullDispatch)}
+            title="照兵種分配給駐城大將，城裡留 3 萬守城，不超過統兵上限與總兵池"
+          >
+            ⚔ 一鍵派兵進攻（派 {formatTroopsWithUnit(fullDispatchTotal)}・留守 {formatTroopsWithUnit(Math.min(ATTACK_RESERVE_TROOPS, originGarrisonTotal))}）
+          </button>
+          <span className="hint-text">
+            {origin.name}守軍 {formatTroopsWithUnit(originGarrisonTotal)}；
+            也可以自己勾大將慢慢選，派兵後城內剩多少守軍下面會顯示。
+          </span>
         </div>
         <div className="attack-general-list">
           {generals.map((g) => {
@@ -171,7 +208,7 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
                         type="range"
                         min={MIN_ASSIGNMENT_TROOPS}
                         max={Math.max(MIN_ASSIGNMENT_TROOPS, cap)}
-                        step={1000}
+                        step={500}
                         value={Math.min(assignment.troops, Math.max(MIN_ASSIGNMENT_TROOPS, cap))}
                         onChange={(e) =>
                           updateAssignment(g.id, { troops: Number(e.target.value) })
@@ -181,7 +218,7 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
                         aria-label={`${g.name}派兵數量輸入`}
                         type="number"
                         min={MIN_ASSIGNMENT_TROOPS}
-                        step={1000}
+                        step={500}
                         value={assignment.troops}
                         onChange={(e) =>
                           updateAssignment(g.id, { troops: Number(e.target.value) })
@@ -268,6 +305,15 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
               ? `，含城防 ×${validation.defenseBreakdown.siegeMult}`
               : ''}
             ）
+          </div>
+          <div>
+            派兵後{origin.name}城內剩守軍{' '}
+            <strong>{formatTroopsWithUnit(Math.max(0, remainingGarrison))}</strong>
+            {remainingGarrison < 20000 && validation.totalTroops > 0 ? (
+              <span className="attack-error"> ⚠️ 守城兵力偏少（不到 2 萬），小心被反攻空城！</span>
+            ) : validation.totalTroops > 0 ? (
+              <span className="hint-text">（守城夠人）</span>
+            ) : null}
           </div>
           <div className="hint-text">{validation.estimateLabel}</div>
           <details>

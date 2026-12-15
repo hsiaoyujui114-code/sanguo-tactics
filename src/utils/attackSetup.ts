@@ -6,7 +6,7 @@ import { getCommandCap } from '../data/generals';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
 import { combinedDefensePointsFor, getEffectiveStats } from '../engine/combat';
 import { generateBattleTerrain } from './battleTerrain';
-import type { BattleUnit, FormationId, General, MapNode } from '../types/game';
+import type { BattleUnit, FactionId, FormationId, General, MapNode } from '../types/game';
 
 export interface AttackAssignment {
   generalId: string;
@@ -73,6 +73,138 @@ export function attackGeneralBlockReason(
   return null;
 }
 
+
+
+/**
+ * 進攻路線（第十三輪，Alan 2026-12-15「進攻還是不能進攻五萬人」）：
+ * 主城（例：成都）旁邊全是我方城、沒有敵城可打，舊版只能從
+ * 相鄰邊城（漢中 2.3 萬）出兵，主城的兵根本派不出去。修法是允許從
+ * 任何我方城出發，沿我方城池行軍到邊境再進攻相鄰敵城；
+ * 中途不能穿過敵城／中立城（要先打下來），距離照路線格數算糧耗。
+ */
+export function findAttackPath(
+  nodes: MapNode[],
+  originId: string,
+  targetId: string,
+  faction: FactionId
+): string[] | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const origin = byId.get(originId);
+  const target = byId.get(targetId);
+  if (!origin || !target || origin.owner !== faction || target.owner === faction) return null;
+  const prev = new Map<string, string | null>([[originId, null]]);
+  const queue = [originId];
+  while (queue.length > 0) {
+    const curId = queue.shift()!;
+    const cur = byId.get(curId)!;
+    for (const nbId of cur.neighbors) {
+      if (prev.has(nbId)) continue;
+      const nb = byId.get(nbId);
+      if (!nb) continue;
+      if (nbId === targetId) {
+        const path = [targetId];
+        let p: string | null = curId;
+        while (p) { path.unshift(p); p = prev.get(p) ?? null; }
+        return path;
+      }
+      if (nb.owner !== faction) continue; // 中途只能走我方城池
+      prev.set(nbId, curId);
+      queue.push(nbId);
+    }
+  }
+  return null;
+}
+
+export interface ReachableAttackOrigin { origin: MapNode; path: string[]; garrisonTotal: number }
+
+/** 能進攻目標城的我方出發城（相鄰＋經我方城池可達），守軍多的排前面，主城優先被看到。 */
+export function reachableAttackOrigins(nodes: MapNode[], targetId: string, faction: FactionId): ReachableAttackOrigin[] {
+  return nodes
+    .filter((n) => n.owner === faction)
+    .flatMap((origin) => {
+      const path = findAttackPath(nodes, origin.id, targetId, faction);
+      if (!path) return [];
+      const garrisonTotal = Object.values(origin.garrisonTroops).reduce((s, c) => s + Math.max(0, c), 0);
+      return [{ origin, path, garrisonTotal }];
+    })
+    .sort((a, b) => b.garrisonTotal - a.garrisonTotal || a.path.length - b.path.length);
+}
+
+export interface ReachableAttackTarget { target: MapNode; path: string[] }
+
+/** 從出發城經我方城池能進攻的敵城（不含相鄰的，相鄰已有按鈕時可濾掉）。 */
+export function reachableAttackTargets(nodes: MapNode[], originId: string, faction: FactionId): ReachableAttackTarget[] {
+  return nodes
+    .filter((n) => n.owner !== faction)
+    .flatMap((target) => {
+      const path = findAttackPath(nodes, originId, target.id, faction);
+      return path ? [{ target, path }] : [];
+    })
+    .sort((a, b) => a.path.length - b.path.length || a.target.name.localeCompare(b.target.name));
+}
+
+/** 一鍵派兵預設留守兵力：派兵進攻後城裡至少留 3 萬守城（Alan 2026-12-15）。 */
+export const ATTACK_RESERVE_TROOPS = 30000;
+
+/**
+ * 一鍵派兵進攻（留守版）：把出發城守軍（與總兵池取小）照兵種比例派給駐城大將，
+ * 城裡留 ATTACK_RESERVE_TROOPS 守城，不派成空城。主城 9 萬時派 6 萬、留 3 萬；
+ * 每將不超過統兵上限、最多 5 將。城兵不足留守額時派到留守為止（可能派 0）。
+ */
+export function buildDispatchWithReserveAssignments(params: {
+  origin: MapNode;
+  generals: General[];
+  nodes: MapNode[];
+  troopPool: Record<string, number>;
+  reserveTroops?: number;
+}): AttackAssignment[] {
+  const { origin, generals, nodes, troopPool } = params;
+  const reserve = params.reserveTroops ?? ATTACK_RESERVE_TROOPS;
+  const eligible = generals
+    .filter((g) => !attackGeneralBlockReason(g, origin, nodes))
+    .sort((a, b) => b.stats.tong + b.stats.wu - (a.stats.tong + a.stats.wu))
+    .slice(0, MAX_ATTACK_GENERALS);
+  const available = Object.entries(origin.garrisonTroops)
+    .map(([unitId, cnt]) => ({ unitId, left: Math.min(cnt, troopPool[unitId] || 0) }))
+    .filter((u) => u.left > 0)
+    .sort((a, b) => b.left - a.left);
+  const totalAvailable = available.reduce((sum, u) => sum + u.left, 0);
+  const capTotal = eligible.reduce((sum, g) => sum + getCommandCap(g), 0);
+  const dispatchTarget = Math.max(0, Math.min(totalAvailable - reserve, capTotal));
+  if (dispatchTarget < MIN_ASSIGNMENT_TROOPS || eligible.length === 0) return [];
+  // 照兵種比例分配派兵量（四捨五入到 500），差額補到最多的一種，總數精確。
+  const plan = available.map((u) => ({
+    unitId: u.unitId,
+    left: Math.min(u.left, Math.round(((u.left / totalAvailable) * dispatchTarget) / 500) * 500),
+  }));
+  let planned = plan.reduce((sum, u) => sum + u.left, 0);
+  const biggest = plan[0];
+  if (biggest) {
+    const adjust = Math.max(-biggest.left, Math.min(dispatchTarget - planned, (available[0]?.left ?? 0) - biggest.left));
+    biggest.left += adjust;
+    planned += adjust;
+  }
+  const assignments: AttackAssignment[] = [];
+  for (const general of eligible) {
+    const pick = plan.filter((u) => u.left >= MIN_ASSIGNMENT_TROOPS).sort((a, b) => b.left - a.left)[0];
+    if (!pick) break;
+    const troops = Math.min(pick.left, getCommandCap(general));
+    if (troops < MIN_ASSIGNMENT_TROOPS) continue;
+    assignments.push({ generalId: general.id, unitId: pick.unitId, troops });
+    pick.left -= troops;
+  }
+  return assignments;
+}
+
+/** 一鍵派滿本城（不留守）：留守版 reserve=0。手動派兵仍可派滿，畫面會警告剩餘守軍。 */
+export function buildFullDispatchAssignments(params: {
+  origin: MapNode;
+  generals: General[];
+  nodes: MapNode[];
+  troopPool: Record<string, number>;
+}): AttackAssignment[] {
+  return buildDispatchWithReserveAssignments({ ...params, reserveTroops: 0 });
+}
 
 /** 無駐將時的守城民兵隊（與 App 開戰時同一組數值，統率 45）。 */
 function makeCityMilitiaGeneral(): General {

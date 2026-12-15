@@ -200,6 +200,6 @@ describe('防禦力統一：進攻選擇視窗＝戰鬥全體攻擊預覽', () =
     const app = readSrc('../../App.tsx');
     expect(app).toContain('allGenerals={generals}');
     expect(app).toContain('buildCityDefenders(targetNode, generals)');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v5');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v6');
   });
 });

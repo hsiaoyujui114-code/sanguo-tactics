@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
 import { HowToPlayModal } from './components/HowToPlayModal';
-import { buildCityDefenders, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { buildCityDefenders, findAttackPath, reachableAttackOrigins, reachableAttackTargets, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
 import { ensurePlayerStartingGarrison } from './utils/startingGarrison';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
@@ -450,15 +450,18 @@ export function App() {
         finalGens = [...finalGens.filter((g) => g.id !== gen.id), gen];
       }
     }
-    // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 5.5 萬，
+    // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 9 萬，
     // 補的兵同兵種進總兵池）。劇本／自創地圖套用完才做，快速／戰役／劇情／大亂鬥都成立。
     const starting = ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction);
     finalNodes = starting.nodes;
     finalEcon = starting.economies as typeof initEcon;
     if (starting.cityId) {
-      // 我方武將若沒落點（例：群雄開局原本零城），駐進主城，才出得了兵。
+      // 第十三輪：非劇本開局我方武將全駐主城（守軍 9 萬那座）。
+      // 舊版駐在地圖順序第一座我方城（蜀漢是漢中 2.3 萬），主城成都
+      // 9 萬卻沒大將、旁邊又全是友城，進攻派不出五萬人。
+      // 劇本開局保留劇本的武將駐地設計，只補沒落點的武將。
       finalGens = finalGens.map((g) =>
-        g.owned && g.faction === cfg.playerFaction && !g.cityId
+        g.owned && g.faction === cfg.playerFaction && (!cfg.scenarioId || !g.cityId)
           ? { ...g, cityId: starting.cityId }
           : g,
       );
@@ -1831,7 +1834,16 @@ export function App() {
   .map((a) => ownedPlayerGenerals.find((g) => g.id === a.generalId))
   .filter((g): g is General => Boolean(g));
   const totalTroops = validation.totalTroops;
-  const supply = supplyStatus({ troops: totalTroops, distance: 1, food: playerEcon.food});
+  // 第十三輪：可從主城經我方城池出征（成都→劍閣→漢中→長安），
+  // 中途不能穿敵城；距離照路線格數算糧耗與行軍時間。
+  const attackPath = findAttackPath(nodes, originNode.id, targetNode.id, playerFaction);
+  if (!attackPath) {
+  pushLog(`【進攻${targetNode.name}】從${originNode.name}沒有經我方城池的路線，先打下中間的據點才能進攻。`);
+  return;
+  }
+  const attackDistance = attackPath.length - 1;
+  const routeNames = attackPath.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→');
+  const supply = supplyStatus({ troops: totalTroops, distance: attackDistance, food: playerEcon.food});
   const siegeEngine = SIEGE_ENGINES.find((e) => e.id === extras?.siegeEngineId);
   if (siegeEngine && playerEcon.gold < siegeEngine.costGold) { pushLog(`【攻城器械】金幣不足建造${siegeEngine.name}（需 ${siegeEngine.costGold} 金）。`); return; }
   if (!consumeAp(1)) return;
@@ -1876,7 +1888,7 @@ export function App() {
   return `${g?.name}帶${formatTroopsWithUnit(a.troops)}${UNIT_MAP[a.unitId]?.name}`;
   })
   .join('、');
-  pushLog(`【進攻${targetNode.name}】${detail}，總兵力 ${formatTroopsWithUnit(totalTroops)}。`);
+  pushLog(`【進攻${targetNode.name}】${detail}，總兵力 ${formatTroopsWithUnit(totalTroops)}${attackDistance > 1 ? `，路線 ${routeNames}（${attackDistance} 格）` : ''}。`);
   setMarchGenIds((prev) => prev.filter((id) =>!genIdSet.has(id)));
 
   if (config.mode === 'battle_royale') {
@@ -1886,6 +1898,7 @@ export function App() {
   : categories.some((c) => c === 'siege')
   ? 35
   : 20;
+  sec = sec * attackDistance; // 第十三輪：從主城遠征照格數拉長行軍時間
   if (formation === 'changshe') sec = Math.round(sec * 0.7);
   if (bypass && gens.some((g) => g.id === 'dengai')) sec = Math.round(sec * 0.5);
   const now = Date.now();
@@ -1900,7 +1913,7 @@ export function App() {
   transfer: {
   fromCityId: originNode.id,
   toCityId: targetNode.id,
-  path: [originNode.id, targetNode.id],
+  path: attackPath,
   arriveAtMs: now + sec * 1000,
   unitId: a.unitId,
   troops: a.troops,
@@ -1923,7 +1936,7 @@ export function App() {
   startTimeMs: now,
   arriveTimeMs: now + sec * 1000,
   bypassPass: bypass,
-  distance: 1,
+  distance: attackDistance,
   supplyCut:!supply.ok,
   assignments: assignments.map((a) => ({...a, formation})),
   },
@@ -3095,6 +3108,25 @@ export function App() {
                             );
                           })}
                         </div>
+                        {(() => {
+                          const distant = reachableAttackTargets(nodes, selectedNode.id, playerFaction).filter((t) => t.path.length > 2);
+                          if (distant.length === 0) return null;
+                          return (
+                            <div className="btn-wrap" style={{ marginTop: 8 }}>
+                              <span className="hint-text">從{selectedNode.name}經我方城池進攻（守軍 {formatTroopsWithUnit(Object.values(selectedNode.garrisonTroops).reduce((sum, c) => sum + Math.max(0, c), 0))}）：</span>
+                              {distant.map(({ target, path }) => (
+                                <button
+                                  key={target.id}
+                                  className="btn-danger btn-sm"
+                                  onClick={() => setAttackSetup({ originId: selectedNode.id, targetId: target.id })}
+                                  title={`路線 ${path.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→')}，糧耗照 ${path.length - 1} 格算`}
+                                >
+                                  我要進攻 {target.name}（{FACTION_META[target.owner].name}・經{path.slice(1, -1).map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('、')}）
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </>
                   ) : (
@@ -3102,25 +3134,21 @@ export function App() {
                       <button className="btn-secondary btn-sm" onClick={() => handleDomestic('scout')}>
                         偵察敵城（耗 1 政令）
                       </button>
-                      {selectedNode.neighbors
-                        .map((id) => nodes.find((n) => n.id === id))
-                        .filter((n) => n && n.owner === playerFaction)
-                        .map((origin) => (
-                          <button
-                            key={origin!.id}
-                            className="btn-danger btn-sm"
-                            onClick={() =>
-                              setAttackSetup({ originId: origin!.id, targetId: selectedNode.id })
-                            }
-                          >
-                            我要進攻{selectedNode.name}（從{origin!.name}出發）
-                          </button>
-                        ))}
-                      {selectedNode.neighbors.every(
-                        (id) => nodes.find((n) => n.id === id)?.owner !== playerFaction
-                      ) && (
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).map(({ origin, path, garrisonTotal }) => (
+                        <button
+                          key={origin.id}
+                          className="btn-danger btn-sm"
+                          onClick={() =>
+                            setAttackSetup({ originId: origin.id, targetId: selectedNode.id })
+                          }
+                          title={path.length > 2 ? `路線 ${path.map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('→')}，糧耗照 ${path.length - 1} 格算` : undefined}
+                        >
+                          我要進攻{selectedNode.name}（從{origin.name}出發・守軍{formatTroopsWithUnit(garrisonTotal)}{path.length > 2 ? `・經${path.slice(1, -1).map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('、')}` : ''}）
+                        </button>
+                      ))}
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).length === 0 && (
                         <span className="hint-text">
-                          旁邊沒有我方城池，先打下相鄰據點才能進攻{selectedNode.name}。
+                          沒有經我方城池能到的路線，先打下中間的據點才能進攻{selectedNode.name}。
                         </span>
                       )}
                     </div>

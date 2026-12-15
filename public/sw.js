@@ -5,7 +5,7 @@
 // - 帶 hash 的 assets（JS/CSS）：cache-first，檔名變了就是新檔，舊檔在 activate 時清掉。
 // - 背景圖 / manifest / 圖示：stale-while-revalidate，先給快取、背景更新。
 // 改版時把 CACHE_VERSION 加一，舊快取會在 activate 時全部刪除。
-const CACHE_VERSION = 'sanguo-offline-v5';
+const CACHE_VERSION = 'sanguo-offline-v6';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 const OPTIONAL = ['./bg/welcome-bg.jpg', './bg/battle-field-bg.jpg', './bg/battle-siege-bg.jpg'];
 
