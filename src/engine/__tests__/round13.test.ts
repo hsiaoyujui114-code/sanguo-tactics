@@ -145,6 +145,6 @@ describe('進攻能派五萬人且守城留人（主城 9 萬派 6 萬留 3 萬�
     const how = readSrc('../../components/HowToPlayModal.tsx');
     expect(how).toContain('留 3 萬守城');
     expect(how).toContain('成都→劍閣→漢中→長安');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v7');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v8');
   });
 });
