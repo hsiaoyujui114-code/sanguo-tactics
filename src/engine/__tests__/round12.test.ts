@@ -154,6 +154,6 @@ describe('開局我方至少一城超過五萬', () => {
     const howto = readSrc('../../components/HowToPlayModal.tsx');
     expect(howto).toContain('9 萬');
     const sw = readSrc('../../../public/sw.js');
-    expect(sw).toContain('sanguo-offline-v7');
+    expect(sw).toContain('sanguo-offline-v8');
   });
 });

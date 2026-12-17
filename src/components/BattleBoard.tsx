@@ -864,7 +864,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       <button key={f.id} className="btn-mini" disabled={selectedUnit.acted} onClick={() => onUpdateBattle(repairFortification(battle, selectedUnit.id, f.id))}>修繕{FORT_MAP[f.kind].name}（{f.hp}/{f.maxHp}）</button>
                     ))}
                   </div>
-                  <div className="hint-text">工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵靠近引爆。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
+                  <div className="hint-text">工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵軍移動靠近/出城迎擊/回合結束相鄰都會引爆並留下火焰格。戰法對照：步兵突破、騎兵突出、弓兵亂射、水軍（艨艟/樓船/錦帆水軍）熊手拉人、攻城投石、補給接濟。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
                 </div>
 
                 {/* Stratagems */}
@@ -872,12 +872,13 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   <div className="section-label">
                     計謀施放 {castingStratagemId ? '（請點選戰場上目標）' : ''}
                   </div>
+                  <div className="hint-text">火攻／火船：智力≥70 的武將可用（周瑜/陸遜/黃月英專屬強化），命中留下火焰地形；沒裝備也會出現在下面。</div>
                   <div className="btn-wrap">
                     {[
                       ...selectedUnit.equippedStratagems,
                       // 第八輪演義戰法入口：符合條件（智力門檻或專屬武將）就顯示按鈕，
                       // 不再只有圖鑑有列、戰場找不到（圍城斷糧／掘地道／詐敗誘敵／叫陣／劫糧道／勸降）
-                      ...['siege_starve', 'tunnel', 'feigned_retreat', 'challenge', 'raid_supply', 'surrender'].filter(
+                      ...['fire', 'siege_starve', 'tunnel', 'feigned_retreat', 'challenge', 'raid_supply', 'surrender'].filter(
                         (id) =>
                           !selectedUnit.equippedStratagems.includes(id) &&
                           (STRATAGEM_MAP[id]?.signatureGenerals.includes(selectedUnit.generalId) ||
