@@ -12,6 +12,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
 import { listLocalScores } from '../utils/leaderboard';
 import { STORY_CHAPTERS } from '../data/round11';
+import { ARMY_LEVEL_MODES } from '../data/round16';
 import { getFactionSeeds } from '../data/generals';
 import { STRATAGEMS, STRATAGEM_MAP } from '../data/stratagems';
 import {
@@ -21,6 +22,7 @@ import {
   QuickMapPreset,
   QuickVictoryRule,
   RoomConfig,
+  ArmyLevelMode,
   Difficulty,
   ScenarioId,
 } from '../types/game';
@@ -94,6 +96,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [showHowTo, setShowHowTo] = useState(false); // 第十輪怎麼玩
   const [storyMode, setStoryMode] = useState(false); // 第十一輪劇情模式
   const [twoPlayerLocal, setTwoPlayerLocal] = useState(false); // 第十四輪雙人同機
+  const [armyLevelMode, setArmyLevelMode] = useState<ArmyLevelMode>('original'); // 第十六輪我軍等級
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
@@ -161,6 +164,33 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       wsUrl: wsUrl.trim() || undefined,
       storyMode: mode === 'quick' ? storyMode : false,
       twoPlayerLocal,
+      armyLevelMode,
+    });
+  };
+
+  // 第十六輪快速體驗跳關：選一場戰役直接開打，不用先經營大地圖
+  const handleQuickExperience = (sc: (typeof SCENARIOS)[number]) => {
+    onStartGame({
+      roomCode: roomCode.trim().toUpperCase() || generateRoomCode(),
+      mode: 'quick',
+      maxPlayers,
+      fillWithAi,
+      playerFaction: playerFaction === 'nanman' ? 'shu' : playerFaction,
+      selectedGeneralIds: selectedGeneralIds.length > 0 ? selectedGeneralIds : RECOMMENDED_5[playerFaction === 'nanman' ? 'shu' : playerFaction],
+      fairLevel10,
+      mapPreset: sc.mapPreset,
+      quickVictory,
+      difficulty,
+      scenarioId: sc.id,
+      useCustomMap: false,
+      useCustomGeneral: false,
+      brVictory,
+      newbieProtection,
+      bountyEnabled,
+      storyMode: false,
+      twoPlayerLocal,
+      armyLevelMode,
+      quickExperience: true,
     });
   };
 
@@ -249,6 +279,26 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
               <div className="mode-card-cta">建立／加入大亂鬥房間 →</div>
             </button>
           </div>
+        </div>
+      )}
+
+      {step === 'welcome' && (
+        <div className="quick-exp-box">
+          <div className="section-heading">⚡ 快速體驗跳關（選一場直接開打，不用先經營）</div>
+          <div className="form-group">
+            <label>我軍等級選擇（敵軍不變）</label>
+            <select value={armyLevelMode} onChange={(e) => setArmyLevelMode(e.target.value as ArmyLevelMode)}>
+              {ARMY_LEVEL_MODES.map((m) => (<option key={m.id} value={m.id}>{m.name}｜{m.desc}</option>))}
+            </select>
+          </div>
+          <div className="btn-wrap">
+            {SCENARIOS.map((sc) => (
+              <button key={sc.id} className="btn-warning" onClick={() => handleQuickExperience(sc)} title={sc.desc}>
+                ⚡ 快速體驗：{sc.name}（{sc.year}）直接開打
+              </button>
+            ))}
+          </div>
+          <div className="hint-text">用目前勢力與點將（歡迎畫面預設蜀漢推薦 5 將）一鍵派兵進攻戰役目標城，城裡留守 3 萬；想換勢力先進快速遊戲設定再按快速體驗。</div>
         </div>
       )}
 
@@ -518,6 +568,25 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                     ))}
                   </select>
                 </div>
+                <div className="form-group">
+                  <label>我軍等級選擇（敵軍不變）</label>
+                  <select value={armyLevelMode} onChange={(e) => setArmyLevelMode(e.target.value as ArmyLevelMode)}>
+                    {ARMY_LEVEL_MODES.map((m) => (<option key={m.id} value={m.id}>{m.name}｜{m.desc}</option>))}
+                  </select>
+                  <div className="hint-text">等級影響：武／統／智額外加成（Lv99 +29）、計謀學習門檻、統兵上限（照 Lv30 封頂）。</div>
+                </div>
+                {mode === 'quick' && (
+                  <div className="form-group">
+                    <label>⚡ 快速體驗跳關（8 場戰役直接開打）</label>
+                    <div className="btn-wrap">
+                      {SCENARIOS.map((sc) => (
+                        <button key={sc.id} type="button" className="btn-warning btn-sm" disabled={selectedGeneralIds.length === 0} onClick={() => handleQuickExperience(sc)}>
+                          快速體驗：{sc.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {mode === 'quick' && (
                   <div className="form-group">
                     <label>歷史戰役（選了直接用劇本開局）</label>

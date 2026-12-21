@@ -8,6 +8,9 @@ import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
 import { formatTroops, formatTroopsWithUnit } from '../utils/format';
 import { GeneralAvatar } from './GeneralAvatar';
+import { StandeeFigure } from './StandeeFigure';
+import { duelHints, battleObjectiveText } from '../utils/round16';
+import { BATTLE_ITEMS } from '../data/round16';
 import { HowToPlayModal } from './HowToPlayModal';
 import {
   attackBattleUnit,
@@ -27,7 +30,7 @@ import {
   startBattleDuel,
   switchUnitFormation,
   executeTactic, previewTactic, tacticForUnit, forcedMarch, switchUnitType,
-  buildFortification, repairFortification, deployFireShip, detonateFireShip, previewDamage,
+  buildFortification, repairFortification, deployFireShip, detonateFireShip, previewDamage, useBattleItem, restBattleUnit,
 } from '../engine/battleEngine';
 import {
   calculateStratagemChance,
@@ -47,6 +50,8 @@ interface BattleBoardProps {
   battle: BattleState;
   onUpdateBattle: (next: BattleState) => void;
   onFinishBattle: (finalState: BattleState) => void;
+  onInstantSave?: () => void; // 第十六輪戰鬥中即時存檔
+  onInstantLoad?: () => void;
 }
 
 // 武將種子對照（頭像要勢力＋主屬性；民兵隊沒有種子就用預設）
@@ -129,6 +134,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   battle,
   onUpdateBattle,
   onFinishBattle,
+  onInstantSave,
+  onInstantLoad,
 }) => {
   // 第八輪：玩家方——攻方由 AI 操作時玩家是守方，反之玩家是攻方。
   // 所有選取／下令都必須同時符合「玩家方＋行動方」，敵軍不可選、不可下令。
@@ -150,6 +157,9 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   const [tacticTargeting, setTacticTargeting] = useState(false);
   const [fortKind, setFortKind] = useState<FortificationKind | null>(null);
   const [fireShipTargeting, setFireShipTargeting] = useState(false);
+  const [moveMenuUnitId, setMoveMenuUnitId] = useState<string | null>(null); // 第十六輪移動後選單
+  const [facingByUnit, setFacingByUnit] = useState<Record<string, 'left' | 'right'>>({});
+  const [focusUnitId, setFocusUnitId] = useState<string | null>(null);
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings()); // 第十一輪戰鬥速度/跳過動畫/自動
   const lastLog = battle.logs[battle.logs.length - 1] ?? '';
   const fxClass = uiSettings.skipAnimations ? '' : /全體攻擊|部分攻擊|合擊/.test(lastLog) ? 'fx-combined' : /城門.*破|城牆.*破|攻破/.test(lastLog) ? 'fx-breach' : /計謀|火攻|水攻|伏兵/.test(lastLog) ? 'fx-stratagem' : '';
@@ -298,8 +308,11 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
 
     // Move selected unit
     if (!occupant && selectedUnit && !selectedUnit.moved && reachable.has(`${x},${y}`)) {
-      playSound('march'); onUpdateBattle(moveBattleUnit(battle, selectedUnit.id, x, y));
-      setHint(null);
+      playSound('march');
+      setFacingByUnit((prev) => ({ ...prev, [selectedUnit.id]: x >= selectedUnit.x ? 'right' : 'left' }));
+      onUpdateBattle(moveBattleUnit(battle, selectedUnit.id, x, y));
+      setMoveMenuUnitId(selectedUnit.id);
+      setHint('移動完成：選攻擊／策略／道具／休息，或取消用右側指令。');
     } else if (!occupant && selectedUnit && selectedUnit.acted) {
       setHint('本回合行動已用完，請按「結束本回合」。');
     } else if (!occupant && selectedUnit && !selectedUnit.moved) {
@@ -454,7 +467,12 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               )}
             </div>
           </div>
+          <div className="battle-objective" role="note">
+            🏆 {battleObjectiveText(battle).victory}｜{battleObjectiveText(battle).defeat}
+          </div>
           <div className="battle-header-actions">
+            {onInstantSave && <button className="btn-secondary" onClick={onInstantSave} title="戰鬥中隨時存到存檔1，讀回同一戰場">💾 即時存檔</button>}
+            {onInstantLoad && <button className="btn-secondary" onClick={onInstantLoad} title="讀取存檔1（戰場狀態一起讀回）">📂 即時讀檔</button>}
             <button className="btn-secondary" onClick={() => setShowHowTo(true)}>
               ❓ 怎麼玩
             </button>
@@ -585,7 +603,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   return (
                     <div
                       key={`${x}-${y}`}
-                      className={`grid-tile terrain-${t} ${isReach ? 'tile-reach' : ''} ${
+                      data-unit-id={unit?.id}
+                      className={`grid-tile terrain-${t} ${unit && unit.id === focusUnitId ? 'tile-focus' : ''} ${isReach ? 'tile-reach' : ''} ${
                         inAtkRange ? 'tile-attackable' : ''
                       } ${inStratRange ? 'tile-strat' : ''} ${isSelected ? 'tile-selected' : ''}`}
                       onClick={() => handleTileClick(x, y)}
@@ -615,13 +634,15 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                             backgroundColor: FACTION_META[unit.faction].bg,
                           }}
                         >
-                          {/* 第五輪：棋盤上的單位卡也要有武將頭像（攻守雙方都有） */}
-                          <GeneralAvatar
+                          {/* 第十六輪 2.5D 立體人物（等角站立、影子、待機律動、朝向；非可旋轉真3D） */}
+                          <StandeeFigure
                             generalId={unit.generalId}
                             name={unit.generalName}
                             faction={unit.faction}
-                            primaryStat={GENERAL_SEED_MAP[unit.generalId]?.primaryStat || 'wu'}
-                            size={26}
+                            category={UNIT_MAP[unit.unitId]?.category}
+                            size={30}
+                            facing={facingByUnit[unit.id] || (unit.side === 'attacker' ? 'right' : 'left')}
+                            idle={!uiSettings.skipAnimations}
                           />
                           <div className="token-name">{unit.generalName}</div>
                           <div className="token-troops">{formatTroops(unit.troops)}</div>
@@ -717,7 +738,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 <div className="stat-pills">
                   <span>兵力 {formatTroops(selectedUnit.troops)}/{formatTroops(selectedUnit.maxTroops)}</span>
                   <span>體力 {selectedUnit.stamina}/{selectedUnit.maxStamina}</span>
-                  <span>士氣 {selectedUnit.morale}</span>
+                  <span>士氣 {selectedUnit.morale}</span><span>Lv.{selectedUnit.level ?? 1}（等級加成武統智+{Math.min(29, Math.round(Math.max(0,(selectedUnit.level??1)-1)*0.3))}）</span>
                   <span>陣型 {FORMATIONS[selectedUnit.formation].name}</span>{selectedUnit.deputy && <span>副將 {selectedUnit.deputy.name}（武{selectedUnit.deputy.stats.wu} 統{selectedUnit.deputy.stats.tong}，攻+）</span>}{selectedUnit.altUnitId && <span>副兵裝 {UNIT_MAP[selectedUnit.altUnitId]?.name}</span>}
                 </div>
                 <div className="stat-pills">
@@ -864,7 +885,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       <button key={f.id} className="btn-mini" disabled={selectedUnit.acted} onClick={() => onUpdateBattle(repairFortification(battle, selectedUnit.id, f.id))}>修繕{FORT_MAP[f.kind].name}（{f.hp}/{f.maxHp}）</button>
                     ))}
                   </div>
-                  <div className="hint-text">工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵靠近引爆。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
+                  <div className="hint-text">工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵軍移動靠近/出城迎擊/回合結束相鄰都會引爆並留下火焰格。戰法對照：步兵突破、騎兵突出、弓兵亂射、水軍（艨艟/樓船/錦帆水軍）熊手拉人、攻城投石、補給接濟。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
                 </div>
 
                 {/* Stratagems */}
@@ -872,12 +893,13 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   <div className="section-label">
                     計謀施放 {castingStratagemId ? '（請點選戰場上目標）' : ''}
                   </div>
+                  <div className="hint-text">火攻／火船：智力≥70 的武將可用（周瑜/陸遜/黃月英專屬強化），命中留下火焰地形；沒裝備也會出現在下面。</div>
                   <div className="btn-wrap">
                     {[
                       ...selectedUnit.equippedStratagems,
                       // 第八輪演義戰法入口：符合條件（智力門檻或專屬武將）就顯示按鈕，
                       // 不再只有圖鑑有列、戰場找不到（圍城斷糧／掘地道／詐敗誘敵／叫陣／劫糧道／勸降）
-                      ...['siege_starve', 'tunnel', 'feigned_retreat', 'challenge', 'raid_supply', 'surrender'].filter(
+                      ...['restrain_morale', 'fire', 'siege_starve', 'tunnel', 'feigned_retreat', 'challenge', 'raid_supply', 'surrender'].filter(
                         (id) =>
                           !selectedUnit.equippedStratagems.includes(id) &&
                           (STRATAGEM_MAP[id]?.signatureGenerals.includes(selectedUnit.generalId) ||
@@ -983,6 +1005,62 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             ) : (
               <div className="hint-text">點擊棋盤上的己方部隊進行移動、攻擊或施計。</div>
             )}
+
+
+            {/* 第十六輪：移動後選單（不擋棋盤、可取消） */}
+            {selectedUnit && moveMenuUnitId === selectedUnit.id && !selectedUnit.acted && selectedUnit.side === battle.activeSide && (
+              <div className="action-section move-menu" role="menu" aria-label="移動後選單">
+                <div className="section-label">{selectedUnit.generalName} 移動完成，要做什麼？</div>
+                <div className="btn-wrap">
+                  <button className="btn-danger" onClick={() => { setMoveMenuUnitId(null); setHint('攻擊：點射程內的敵軍（紅框）即可攻擊，或用戰法／全體／部分攻擊。'); }}>⚔ 攻擊</button>
+                  <button className="btn-warning" onClick={() => { setMoveMenuUnitId(null); setHint('策略：用下方「計謀施放」選一計，再點目標。牽制專門降士氣。'); }}>🧠 策略</button>
+                  <button className="btn-secondary" onClick={() => setHint('道具：用下方「道具背包」選道具（回血／回氣力／解混亂）。')}>🎒 道具</button>
+                  <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); onUpdateBattle(restBattleUnit(battle, selectedUnit.id)); }}>💤 休息（體力+15 士氣+5）</button>
+                  <button className="btn-mini" onClick={() => setMoveMenuUnitId(null)}>取消</button>
+                </div>
+              </div>
+            )}
+
+            {/* 第十六輪：道具背包 */}
+            {selectedUnit && (
+              <div className="action-section">
+                <div className="section-label">道具背包（用掉本回合行動）</div>
+                <div className="btn-wrap">
+                  {BATTLE_ITEMS.map((item) => {
+                    const count = battle.items?.[playerSide]?.[item.id] || 0;
+                    return (
+                      <button key={item.id} className="btn-secondary btn-sm" disabled={count <= 0 || selectedUnit.acted || selectedUnit.side !== battle.activeSide}
+                        title={`${item.desc}｜背包 ${count} 個`}
+                        onClick={() => { setMoveMenuUnitId(null); onUpdateBattle(useBattleItem(battle, selectedUnit.id, item.id)); }}>
+                        {item.icon} {item.name}×{count}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 第十六輪：單挑距離提示＋部隊列表（點了捲到單位） */}
+            <div className="action-section">
+              <div className="section-label">單挑距離提示</div>
+              {duelHints(battle.units, playerSide).map((h) => (
+                <div key={h.unitId} className={`hint-text ${h.canDuelNow ? 'duel-ready' : ''}`}>{h.text}</div>
+              ))}
+              <div className="section-label" style={{ marginTop: 8 }}>部隊列表（點名字捲到單位）</div>
+              <div className="btn-wrap">
+                {battle.units.filter((u) => u.troops > 0).map((u) => (
+                  <button key={u.id} className={`btn-mini ${u.side === playerSide ? '' : 'enemy-chip'}`}
+                    onClick={() => {
+                      setFocusUnitId(u.id);
+                      if (u.side === playerSide) setSelectedId(u.id);
+                      document.querySelector(`[data-unit-id="${u.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                      setHint(`${u.generalName} 在 (${u.x},${u.y})，兵力 ${formatTroops(u.troops)}${u.side === playerSide ? '，已選取' : '（敵軍，只定位不下令）'}。`);
+                    }}>
+                    {u.side === playerSide ? '🟢' : '🔴'} {u.generalName} Lv.{u.level ?? 1}（{formatTroops(u.troops)}）
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="battle-log-box">
               <div className="section-label">戰報紀錄</div>

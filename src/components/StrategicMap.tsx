@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { StandeeFigure } from './StandeeFigure';
 import { FACTION_META } from '../data/maps';
 import { formatTroops } from '../utils/format';
 import { hasPortrait, portraitUrl } from '../data/portraits';
@@ -15,6 +16,7 @@ interface StrategicMapProps {
   playerFaction: FactionId;
   bountyFaction?: FactionId | null;
   generals?: General[]; // 第五輪：城池指標要顯示駐守大將（看 cityId／防禦預案）
+  focusNode?: { nodeId: string; nonce: number } | null; // 第十六輪點武將捲地圖
 }
 
 export const StrategicMap: React.FC<StrategicMapProps> = ({
@@ -28,6 +30,7 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
   playerFaction,
   bountyFaction,
   generals = [],
+  focusNode = null,
 }) => {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
@@ -51,6 +54,20 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       const w = Math.max(320, Math.min(980, v.w * factor));
       return clampView({ w, x: v.x + (v.w - w) / 2, y: v.y + ((v.w - w) * 600) / 980 / 2 });
     });
+
+  // 第十六輪：點武將列表捲地圖到他所在的城（放大置中）
+  useEffect(() => {
+    if (!focusNode) return;
+    const node = nodes.find((n) => n.id === focusNode.nodeId);
+    if (!node) return;
+    setView(clampView({ w: 520, x: node.x - 260, y: node.y - 160 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNode?.nonce]);
+
+  const centerOn = (node: MapNode) => {
+    onSelectNode(node.id);
+    setView((v) => clampView({ ...v, x: node.x - v.w / 2, y: node.y - (v.w * 600) / 980 / 2 }));
+  };
 
   // 偵察情報只在期限內有效：快速遊戲看回合，大亂鬥看時間戳
   const scoutVisible = (node: MapNode) => {
@@ -492,6 +509,48 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
           );
         })}
       </svg>
+      {/* 第十六輪小地圖：全場城池位置，點了移動視角並選城 */}
+      <div className="minimap" aria-label="小地圖">
+        <svg viewBox="0 0 980 600" className="minimap-svg">
+          <rect width="980" height="600" fill="#241b10" />
+          {edges.map(({ a, b }) => (
+            <line key={`m-${a.id}-${b.id}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#8a6d3b" strokeWidth="6" opacity="0.6" />
+          ))}
+          <rect x={view.x} y={view.y} width={view.w} height={viewH} fill="none" stroke="#fbbf24" strokeWidth="10" />
+          {nodes.map((node) => (
+            <circle
+              key={`m-${node.id}`}
+              cx={node.x}
+              cy={node.y}
+              r={node.id === selectedNodeId ? 34 : 24}
+              fill={FACTION_META[node.owner].color}
+              stroke={node.id === selectedNodeId ? '#fbbf24' : '#17120c'}
+              strokeWidth="8"
+              style={{ cursor: 'pointer' }}
+              onClick={() => centerOn(node)}
+            >
+              <title>{node.name}（點了移動視角）</title>
+            </circle>
+          ))}
+        </svg>
+        <div className="minimap-label">小地圖（點城移動視角）</div>
+      </div>
+      {/* 第十六輪：選中城池的駐將以 2.5D 立體人物站出來 */}
+      {(() => {
+        const sel = nodes.find((n) => n.id === selectedNodeId);
+        const stationed = sel ? generals.filter((g) => !g.capturedBy && !g.transfer && g.cityId === sel.id).slice(0, 3) : [];
+        if (!sel || stationed.length === 0) return null;
+        return (
+          <div className="map-standees" aria-label={`${sel.name}駐將（2.5D 立體人物）`}>
+            {stationed.map((g) => (
+              <div key={g.id} className="map-standee">
+                <StandeeFigure generalId={g.id} name={g.name} faction={g.faction} size={40} />
+                <span>{g.name} Lv.{g.level}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
     </div>
   );
 };

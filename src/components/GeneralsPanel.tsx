@@ -25,6 +25,7 @@ interface GeneralsPanelProps {
   turn: number;
   nowMs: number;
   onTransferGeneral: (generalId: string, destCityId: string) => void;
+  onFocusGeneral?: (general: General) => void; // 第十六輪點武將捲地圖
   onUpgradeGeneralGold: (generalId: string) => void;
   onBreakthroughRank: (generalId: string) => void;
   onToggleStratagem: (generalId: string, stratId: string) => void;
@@ -45,6 +46,7 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
   turn,
   nowMs,
   onTransferGeneral,
+  onFocusGeneral,
   onUpgradeGeneralGold,
   onBreakthroughRank,
   onToggleStratagem,
@@ -84,6 +86,11 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
                 <span className="badge">{RANK_NAMES[g.rank]}</span>
                 {g.restTurns > 0 && <span className="badge warn">休養 {g.restTurns} 回</span>}
                 <div className="gen-location">📍 {location}</div>
+                {onFocusGeneral && g.cityId && (
+                  <button type="button" className="btn-mini" onClick={(e) => { e.stopPropagation(); onFocusGeneral(g); }}>
+                    🗺 捲地圖到{g.name}所在城
+                  </button>
+                )}
               </div>
               <div className="gen-mini-stats">
                 武{g.stats.wu} 統{g.stats.tong} 智{g.stats.zhi} 政{g.stats.zheng} 魅{g.stats.mei}｜體{' '}
@@ -142,10 +149,10 @@ export const GeneralsPanel: React.FC<GeneralsPanelProps> = ({
                 <div className="btn-wrap">
                   <button
                     className="btn-primary btn-sm"
-                    disabled={g.level >= 30 || economy.gold < levelCost}
+                    disabled={g.level >= 99 || economy.gold < levelCost}
                     onClick={() => onUpgradeGeneralGold(g.id)}
                   >
-                    花費 {levelCost} 金直升 Lv.{Math.min(30, g.level + 1)}
+                    花費 {levelCost} 金直升 Lv.{Math.min(99, g.level + 1)}
                   </button>
                   {canBreakthrough && (
                     <button

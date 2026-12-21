@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttackSetupModal } from './components/AttackSetupModal';
 import { BattleBoard } from './components/BattleBoard';
 import { HowToPlayModal } from './components/HowToPlayModal';
-import { buildCityDefenders, findAttackPath, reachableAttackOrigins, reachableAttackTargets, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { StorySceneModal } from './components/StorySceneModal';
+import { buildCityDefenders, buildDispatchWithReserveAssignments, findAttackPath, reachableAttackOrigins, reachableAttackTargets, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
+import { applyArmyLevelMode } from './utils/round16';
+import { STARTING_ITEMS, BATTLE_ITEM_MAP } from './data/round16';
 import { ensurePlayerStartingGarrison } from './utils/startingGarrison';
 import { DefensePresetModal } from './components/DefensePresetModal';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
@@ -136,6 +139,9 @@ export function App() {
   const [storyChapterId, setStoryChapterId] = useState<string | null>(null); // 第十一輪劇情模式待選章節
   const mpSeqRef = useRef(0); // 第十一輪連線狀態同步 seq 去重
   const [attackSetup, setAttackSetup] = useState<{ originId: string; targetId: string } | null>(null); // 第十輪進攻選擇
+  const [pendingQuick, setPendingQuick] = useState(false); // 第十六輪快速體驗待開打
+  const [mapFocus, setMapFocus] = useState<{ nodeId: string; nonce: number } | null>(null); // 第十六輪點武將捲地圖
+  const launchAttackRef = useRef<((origin: MapNode, target: MapNode, assignments: AttackAssignment[], formation: FormationId, bypass: boolean) => void) | null>(null);
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
   const [saves, setSaves] = useState<SaveSlotInfo[]>([]);
   const [showStats, setShowStats] = useState<boolean>(false);
@@ -392,7 +398,7 @@ export function App() {
         eliminated: false,
         inventoryEquipment: [],
         reputation: 70,
-        tp: 100, techLevels: {}, // 第十四輪 TP/科技
+        tp: 100, techLevels: {}, items: { ...STARTING_ITEMS }, // 第十四輪 TP/科技＋第十六輪道具配給
       };
       // 第七輪難度：AI 開局兵池按難度縮放
       if (f !== cfg.playerFaction) {
@@ -452,6 +458,9 @@ export function App() {
         finalGens = [...finalGens.filter((g) => g.id !== gen.id), gen];
       }
     }
+    // 第十六輪我軍等級選擇（敵軍不變）
+    const leveled = applyArmyLevelMode(finalGens, cfg.playerFaction, cfg.armyLevelMode);
+    finalGens = leveled.generals;
     // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 9 萬，
     // 補的兵同兵種進總兵池）。劇本／自創地圖套用完才做，快速／戰役／劇情／大亂鬥都成立。
     const starting = ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction);
@@ -463,7 +472,7 @@ export function App() {
       // 9 萬卻沒大將、旁邊又全是友城，進攻派不出五萬人。
       // 劇本開局保留劇本的武將駐地設計，只補沒落點的武將。
       finalGens = finalGens.map((g) =>
-        g.owned && g.faction === cfg.playerFaction && (!cfg.scenarioId || !g.cityId)
+        g.owned && g.faction === cfg.playerFaction && (!cfg.scenarioId || cfg.quickExperience || !g.cityId) // 快速體驗全駐主城才能一鍵派兵
           ? { ...g, cityId: starting.cityId }
           : g,
       );
@@ -502,6 +511,7 @@ export function App() {
     setMatchStartMs(Date.now());
     setNowMs(Date.now());
     setBattle(null);
+    setPendingQuick(Boolean(cfg.quickExperience));
     setWinnerBanner(null);
     setLogs([
       `開局成功！房間代碼：${cfg.roomCode}｜模式：${
@@ -510,6 +520,10 @@ export function App() {
       ...(starting.cityName
         ? [`我方主城${starting.cityName}守軍 ${formatTroopsWithUnit(starting.garrisonTotal)}（開局至少一城超過五萬）。`]
         : []),
+      ...(leveled.targetLevel
+        ? [`【我軍等級】${cfg.armyLevelMode === 'level99' ? '全軍 99 級' : '追上最高'}：我軍全員 Lv.${leveled.targetLevel}，敵軍不變。`]
+        : []),
+      ...(cfg.quickExperience ? ['【快速體驗】直接進攻戰役目標城，不用先經營大地圖。'] : []),
     ]);
 
     if (cfg.storyMode) {
@@ -541,6 +555,7 @@ export function App() {
         gachaPity,
         logs,
         relations,
+        battle,
       })
     );
     pushLog(ok ? `【存檔】已存到 ${slotId === 'autosave' ? '自動存檔' : slotId}。` : '【存檔】存檔失敗（瀏覽器儲存空間不足？）。');
@@ -573,7 +588,7 @@ export function App() {
     // 大亂鬥讀檔後計時重算：免戰保護從讀檔當下重新起算 180 秒，避免讀到一半的保護期直接結束
     setMatchStartMs(Date.now());
     setNowMs(Date.now());
-    setBattle(null);
+    setBattle(data.battle ?? null); // 第十六輪即時存檔：讀回戰場
     setWinnerBanner(null);
     setLogs(data.logs || [`讀檔成功！繼續第 ${data.turn} 回合。`]);
     brSecRef.current = 0;
@@ -654,6 +669,7 @@ export function App() {
         gachaPity,
         logs,
         relations,
+        battle,
       })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -708,6 +724,33 @@ export function App() {
     saveAchievements(achievements);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, achievementsKey]);
+
+  // 第十六輪快速體驗：開局狀態就緒後一鍵派兵（留守3萬）直接進攻戰役目標城
+  useEffect(() => {
+    if (!pendingQuick || !config || battle || nodes.length === 0) return;
+    const targets = (config.scenarioTargetCityIds || [])
+      .map((id) => nodes.find((n) => n.id === id))
+      .filter((n): n is MapNode => Boolean(n) && n!.owner !== playerFaction);
+    const fallback = nodes.filter((n) => n.owner === playerFaction)
+      .flatMap((own) => reachableAttackTargets(nodes, own.id, playerFaction).map((r) => r.target))
+      .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i);
+    for (const target of [...targets, ...fallback]) {
+      const origins = reachableAttackOrigins(nodes, target.id, playerFaction);
+      for (const { origin } of origins) {
+        const originTotal = Object.values(origin.garrisonTroops).reduce((a, b) => a + b, 0);
+        const assignments = buildDispatchWithReserveAssignments({ origin, generals: ownedPlayerGenerals, nodes, troopPool: playerEcon?.troopPool || {}, reserveTroops: Math.min(30000, Math.floor(originTotal / 3)) });
+        if (assignments.length > 0 && launchAttackRef.current) {
+          setPendingQuick(false);
+          pushLog(`【快速體驗】從${origin.name}一鍵派兵進攻${target.name}，直接開打！`);
+          launchAttackRef.current(origin, target, assignments, 'yulin', false);
+          return;
+        }
+      }
+    }
+    setPendingQuick(false);
+    pushLog('【快速體驗】找不到可直接進攻的目標城，先在大地圖經營再出兵。');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingQuick, config, nodes, battle]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
@@ -820,6 +863,7 @@ export function App() {
       techLevels: { attacker: economies[atkFaction]?.techLevels || {}, defender: economies[targetNode.owner]?.techLevels || {} },
       hasPort: targetNode.type === 'ferry' || targetNode.battlefieldTheme === 'river' || targetNode.neighbors.some((id) => nodes.find((n) => n.id === id)?.type === 'ferry'),
       supplyCutSides: { attacker: supplyMoralePenalty > 0 },
+      items: { attacker: { ...(economies[atkFaction]?.items || {}) }, defender: { ...(economies[targetNode.owner]?.items || {}) } },
       defensePreset: defPreset,
       originNodeId,
       encirclementSides,
@@ -998,9 +1042,17 @@ export function App() {
             bountyFaction && finalBattle.defenderFaction === bountyFaction ? 1.5 : 1.0;
           atkE.gold += Math.round(summary.goldLooted * bountyMult);
           if (treasureEqId) atkE.inventoryEquipment.push(treasureEqId);
+          if (summary.lootEquipmentId) atkE.inventoryEquipment.push(summary.lootEquipmentId);
         }
+        // 第十六輪道具背包戰後同步（用掉的真扣、剩的帶回）
+        if (finalBattle.items?.attacker) atkE.items = { ...finalBattle.items.attacker };
       }
       if (defE && finalBattle.defenderFaction !== 'neutral') {
+        if (!atkWon && !isDraw) {
+          defE.gold += summary.goldLooted;
+          if (summary.lootEquipmentId) defE.inventoryEquipment.push(summary.lootEquipmentId);
+        }
+        if (finalBattle.items?.defender) defE.items = { ...finalBattle.items.defender };
         defE.kills += summary.attackerLosses;
         defE.tp = (defE.tp || 0) + (finalBattle.tpEarned?.defender || 0) + (!atkWon && !isDraw ? 100 : 0);
         let rem = summary.defenderLosses;
@@ -1084,7 +1136,7 @@ export function App() {
           );
         }
         // Auto level-up on EXP or task milestone
-        while (updated.level < 30 && updated.exp >= updated.level * 100) {
+        while (updated.level < 99 && updated.exp >= updated.level * 100) {
           updated = applyLevelUp(updated);
         }
         // 任務升級：四項計數達 UPGRADE_TASK_THRESHOLDS 即免費升 1 級
@@ -1112,6 +1164,9 @@ export function App() {
 
     if (treasureEq) {
       pushLog(`【寶箱】攻下 ${tNode?.name} 獲得神兵／名馬：${treasureEq.name}！`);
+    }
+    if (summary.goldLooted > 0 && !isDraw) {
+      pushLog(`【繳獲】${atkWon ? FACTION_META[finalBattle.attackerFaction].name : FACTION_META[finalBattle.defenderFaction].name} 繳獲 ${summary.goldLooted} 金${summary.lootEquipmentName ? `，並從${summary.lootFromGeneralName}身上繳獲【${summary.lootEquipmentName}】入裝備庫` : ''}，已入帳。`);
     }
     for (const line of battleLogs) pushLog(line);
     pushLog(
@@ -1990,6 +2045,8 @@ export function App() {
   }
   };
 
+  launchAttackRef.current = handleLaunchAttack;
+
   const handleLaunchMarch = (targetNode: MapNode) => {
     if (!selectedNode || selectedNode.owner !== playerFaction) return;
     if (
@@ -2717,7 +2774,7 @@ export function App() {
     }
   };
   const handleCloudUpload = async () => {
-    const data = buildSaveData({ config, nodes, generals, economies, turn, weather, marches, shopSlots, gachaPity, logs, relations });
+    const data = buildSaveData({ config, nodes, generals, economies, turn, weather, marches, shopSlots, gachaPity, logs, relations, battle });
     const res = await uploadSaveToCloud('slot1', data);
     pushLog(`【雲端存檔】${res.reason}`);
     if (!res.ok) playSound('error');
@@ -2876,6 +2933,7 @@ export function App() {
             playerFaction={playerFaction}
             bountyFaction={bountyFaction}
             generals={generals}
+            focusNode={mapFocus}
             turn={turn}
             mode={config.mode}
           />
@@ -3177,9 +3235,17 @@ export function App() {
                 turn={turn}
                 nowMs={nowMs}
                 onTransferGeneral={handleTransferGeneral}
+                onFocusGeneral={(g) => {
+                  if (g.cityId) {
+                    setSelectedNodeId(g.cityId);
+                    setMapFocus({ nodeId: g.cityId, nonce: Date.now() });
+                    setActiveTab('city');
+                    pushLog(`【定位】${g.name} 在${nodes.find((n) => n.id === g.cityId)?.name ?? '城池'}，地圖已捲過去。`);
+                  }
+                }}
                 onUpgradeGeneralGold={(gid) => {
                   const g = generals.find((x) => x.id === gid);
-                  if (!g || g.level >= 30) return;
+                  if (!g || g.level >= 99) return;
                   // 花錢直衝：按武將身價收費（getShopPrice：良將 300／精銳 600／名將 1200）
                   const shopPrice = getShopPrice(g.priceTier);
                   const cost = activeEvent?.id === 'shop_sale' ? Math.round(shopPrice * 0.5) : shopPrice;
@@ -3319,6 +3385,19 @@ export function App() {
                     },
                   }));
                   pushLog(`【神兵名馬】購入 ${item.name}，可於武將介面裝備！`);
+                }}
+                onBuyItem={(itemId) => {
+                  const def = BATTLE_ITEM_MAP[itemId];
+                  if (!def || playerEcon.gold < def.price) return;
+                  setEconomies((p) => ({
+                    ...p,
+                    [playerFaction]: {
+                      ...p[playerFaction],
+                      gold: p[playerFaction].gold - def.price,
+                      items: { ...(p[playerFaction].items || {}), [itemId]: (p[playerFaction].items?.[itemId] || 0) + 1 },
+                    },
+                  }));
+                  pushLog(`【道具】購入 ${def.name}（背包 ${(playerEcon.items?.[itemId] || 0) + 1} 個），戰鬥中可用。`);
                 }}
               />
             )}
@@ -3539,6 +3618,8 @@ export function App() {
           battle={battle}
           onUpdateBattle={handleBattleUpdate}
           onFinishBattle={applyBattleResult}
+          onInstantSave={() => doSave('slot1')}
+          onInstantLoad={() => doLoadSave('slot1')}
         />
       )}
 
@@ -3633,24 +3714,15 @@ export function App() {
         const chapter = STORY_CHAPTERS.find((c) => c.id === storyChapterId);
         if (!chapter) return null;
         return (
-          <div className="modal-overlay">
-            <div className="modal-card wide">
-              <div className="modal-header"><h3>📖 劇情模式：{chapter.title}</h3></div>
-              <p className="hint-text">{chapter.intro}</p>
-              {chapter.lines.map((l, i) => (<p key={i}><strong>{l.speaker}：</strong>{l.text}</p>))}
-              <div className="section-label">做一個選擇（影響金幣／糧食／名聲／士氣）</div>
-              <div className="btn-wrap">
-                {chapter.choices.map((choice) => (
-                  <button key={choice.id} className="btn-secondary" title={choice.desc} onClick={() => {
-                    const applied = applyStoryChoice({ gold: playerEcon.gold, food: playerEcon.food, reputation: playerEcon.reputation ?? 70, morale: 50 }, choice);
-                    setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: applied.gold, food: applied.food, reputation: applied.reputation } }));
-                    pushLog(`【劇情】${chapter.title}｜${applied.log}`);
-                    setStoryChapterId(null);
-                  }}>{choice.label}（{choice.desc}）</button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <StorySceneModal
+            chapter={chapter}
+            onChoice={(choice) => {
+              const applied = applyStoryChoice({ gold: playerEcon.gold, food: playerEcon.food, reputation: playerEcon.reputation ?? 70, morale: 50 }, choice);
+              setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: applied.gold, food: applied.food, reputation: applied.reputation } }));
+              pushLog(`【劇情】${chapter.title}｜${applied.log}`);
+              setStoryChapterId(null);
+            }}
+          />
         );
       })()}
       {saveLoadMode && (

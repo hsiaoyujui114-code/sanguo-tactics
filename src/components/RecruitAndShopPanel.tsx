@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { EQUIPMENT_LIST } from '../data/equipment';
 import { UNIT_DEFINITIONS, UNIT_MAP } from '../data/units';
 import { formatTroops } from '../utils/format';
+import { BATTLE_ITEMS } from '../data/round16';
 import { FactionEconomy, GameMode, General, ShopSlot } from '../types/game';
 
 interface RecruitAndShopPanelProps {
@@ -18,6 +19,7 @@ interface RecruitAndShopPanelProps {
   onRefreshShop: () => void;
   onGachaPull: () => void;
   onBuyEquipment: (eqId: string) => void;
+  onBuyItem?: (itemId: string) => void; // 第十六輪消耗道具
   recruitCityName?: string; // 第五輪：招募地——選哪座城招募，兵就進駐哪座城守軍
 }
 
@@ -35,9 +37,10 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
   onRefreshShop,
   onGachaPull,
   onBuyEquipment,
+  onBuyItem,
   recruitCityName,
 }) => {
-  const [subTab, setSubTab] = useState<'troops' | 'shop' | 'equip'>('troops');
+  const [subTab, setSubTab] = useState<'troops' | 'shop' | 'equip' | 'items'>('troops');
   const [tierFilter, setTierFilter] = useState<1 | 2 | 3>(1);
 
   const hasT3Rank = allGenerals.some(
@@ -67,6 +70,9 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
         </button>
         <button className={subTab === 'equip' ? 'active' : ''} onClick={() => setSubTab('equip')}>
           神兵名馬庫
+        </button>
+        <button className={subTab === 'items' ? 'active' : ''} onClick={() => setSubTab('items')}>
+          道具背包
         </button>
       </div>
 
@@ -205,6 +211,23 @@ export const RecruitAndShopPanel: React.FC<RecruitAndShopPanelProps> = ({
             </div>
           </div>
         </>
+      )}
+
+      {subTab === 'items' && (
+        <div className="unit-list">
+          <div className="hint-text">開局配給回春草 3、壯行酒 2、清心丹 2；戰鬥中在「移動後選單／道具」使用，用掉本回合行動。</div>
+          {BATTLE_ITEMS.map((item) => (
+            <div key={item.id} className="unit-row">
+              <div className="unit-info">
+                <strong>{item.icon} {item.name}</strong> <span className="badge">背包 {economy.items?.[item.id] || 0} 個</span>
+                <div className="hint-text">{item.desc}</div>
+              </div>
+              <button className="btn-primary btn-sm" disabled={economy.gold < item.price || !onBuyItem} onClick={() => onBuyItem?.(item.id)}>
+                {item.price} 金買 1 個
+              </button>
+            </div>
+          ))}
+        </div>
       )}
 
       {subTab === 'equip' && (

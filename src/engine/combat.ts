@@ -1,4 +1,5 @@
 import { techAttackMult, techDefenseMult } from '../data/round14';
+import { levelStatBonus } from '../data/round16';
 import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
 import { getFormationCounterMult } from '../data/formations';
 import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
@@ -18,6 +19,9 @@ export function manhattan(x1: number, y1: number, x2: number, y2: number): numbe
 
 export function getEffectiveStats(unit: BattleUnit, allUnits: BattleUnit[]): GeneralStats {
   const s: GeneralStats = { ...unit.stats };
+  // 第十六輪等級加成：武／統／智 +(level-1)*0.3（上限 +29，Lv99），攻防計謀都吃
+  const lvBonus = levelStatBonus(unit.level ?? 1);
+  if (lvBonus > 0) { s.wu += lvBonus; s.tong += lvBonus; s.zhi += lvBonus; }
   // Equipment bonuses
   for (const eqId of [unit.equipment.weapon, unit.equipment.horse, unit.equipment.book]) {
     if (!eqId) continue;

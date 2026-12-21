@@ -100,6 +100,6 @@ describe('第十四輪戰法/工事/單挑/TP科技/副將/雙人', () => {
     expect(src).toContain('雙人同機');
     expect(src).toContain('舌戰');
     expect(src).toContain('六角格未做');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v7');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
   });
 });

@@ -32,6 +32,8 @@ import {
 } from './combat';
 import { generateBattleTerrain } from '../utils/battleTerrain';
 import { TACTICS, FORT_MAP } from '../data/round14';
+import { BATTLE_ITEM_MAP } from '../data/round16';
+import { lootForDefeatedGenerals } from '../utils/round16';
 import type { FortificationKind } from '../types/game';
 
 export { generateBattleTerrain };
@@ -120,6 +122,7 @@ export function makeBattleUnit(
     extraMoveTiles: 0,
     forcedMarchUsed: false,
     tacticCooldownTurns: 0,
+    level: m.general.level,
     equippedStratagems: [...m.general.equippedStratagems],
     equipment: { ...m.general.equipment },
     rank: m.general.rank,
@@ -144,6 +147,7 @@ export function createBattleState(params: {
   twoPlayerLocal?: boolean;
   hasPort?: boolean;
   supplyCutSides?: BattleState['supplyCutSides'];
+  items?: BattleState['items']; // 第十六輪道具背包
 }): BattleState {
   const isSiege = params.node.type === 'city' || params.node.type === 'pass';
   const gridSize: 8 | 10 = isSiege ? 10 : 8;
@@ -272,6 +276,7 @@ export function createBattleState(params: {
     twoPlayerLocal: Boolean(params.twoPlayerLocal),
     hasPort: Boolean(params.hasPort || params.node.type === 'ferry'),
     supplyCutSides: params.supplyCutSides || {},
+    items: params.items || {},
     duel: null,
     finished: false,
     winner: null,
@@ -346,6 +351,30 @@ function applyTroopDamage(unit: BattleUnit, dmg: number, logs: string[]): number
     logs.push(`【的盧】${unit.generalName} 致命傷保留 1 兵突圍！`);
   }
   return actual;
+}
+
+// 第十五輪：埋火球統一引爆——敵軍移動靠近/踩上、出城迎擊、被擊退拉近、
+// 或任一方回合結束時仍相鄰，都觸發；範圍內敵軍全受傷並留下火焰格。
+function explodeFireball(state: BattleState, fort: NonNullable<BattleState['fortifications']>[number]) {
+  if (fort.hp <= 0) return;
+  const victims = state.units.filter((u) => u.side !== fort.side && u.troops > 0 && manhattan(fort.x, fort.y, u.x, u.y) <= 1);
+  if (!victims.length) return;
+  fort.hp = 0;
+  for (const u of victims) {
+    const before = u.troops;
+    const dmg = applyTroopDamage(u, Math.round(u.troops * 0.12) + 300, state.logs);
+    u.status.burnTurns = Math.max(u.status.burnTurns, 2);
+    state.logs.push(`【埋火球引爆】${u.generalName} 靠近埋火球，損失 ${dmg} 兵（兵力 ${before}→${u.troops}）並灼燒！`);
+  }
+  if (!(state.fireTiles || []).some((f) => f.x === fort.x && f.y === fort.y)) {
+    state.fireTiles = [...(state.fireTiles || []), { x: fort.x, y: fort.y, turns: 2, side: fort.side }];
+  }
+  state.logs.push(`【埋火球引爆】地面燃起火焰地形（${fort.x},${fort.y}），踩上去會燒傷！`);
+}
+function triggerAdjacentFireballs(state: BattleState) {
+  for (const fort of state.fortifications || []) {
+    if (fort.kind === 'fireball' && fort.hp > 0) explodeFireball(state, fort);
+  }
 }
 
 function changeMorale(unit: BattleUnit, delta: number, allUnits: BattleUnit[]) {
@@ -426,12 +455,17 @@ export function checkBattleFinished(state: BattleState): BattleState {
 
     state.finished = true;
     state.winner = winner;
+    const loot = lootForDefeatedGenerals(state.units, winner);
     state.summary = {
       attackerLosses,
       defenderLosses,
       capturedGeneralIds,
-      goldLooted: winner === 'attacker' ? 200 : 100,
+      goldLooted: (winner === 'attacker' ? 200 : winner === 'defender' ? 100 : 0) + loot.gold,
+      lootEquipmentId: loot.equipmentId,
+      lootEquipmentName: loot.equipmentName,
+      lootFromGeneralName: loot.fromGeneralName,
     };
+    if (loot.gold > 0) state.logs.push(`【繳獲】打敗名將繳獲 ${loot.gold} 金${loot.equipmentName ? `，並從${loot.fromGeneralName}身上繳獲【${loot.equipmentName}】` : ''}！`);
     state.logs.push(
       winner === 'draw'
         ? `【戰報】雙方同歸於盡，平手！`
@@ -459,16 +493,8 @@ export function moveBattleUnit(
   unit.x = tx;
   unit.y = ty;
   unit.moved = true;
-  // 第十四輪埋火球引爆 + 火焰地形
-  for (const fort of state.fortifications || []) {
-    if (fort.kind === 'fireball' && fort.hp > 0 && fort.side !== unit.side && manhattan(fort.x, fort.y, unit.x, unit.y) <= 1) {
-      fort.hp = 0;
-      const dmg = applyTroopDamage(unit, Math.round(unit.troops * 0.12) + 300, state.logs);
-      unit.status.burnTurns = Math.max(unit.status.burnTurns, 2);
-      state.fireTiles = [...(state.fireTiles || []), { x: fort.x, y: fort.y, turns: 2, side: fort.side }];
-      state.logs.push(`【埋火球引爆】${unit.generalName} 踩中埋火球，損失 ${dmg} 兵並灼燒，地面燃起火焰！`);
-    }
-  }
+  // 第十四/十五輪埋火球引爆（移動靠近/踩上）+ 火焰地形
+  triggerAdjacentFireballs(state);
   if ((state.fireTiles || []).some((f) => f.x === unit.x && f.y === unit.y && f.turns > 0)) {
     const dmg = applyTroopDamage(unit, Math.round(unit.troops * 0.06) + 150, state.logs);
     unit.status.burnTurns = Math.max(unit.status.burnTurns, 1);
@@ -987,7 +1013,14 @@ export function castBattleStratagem(
 
   const duduBoost = hasActiveBond(caster, state.units, 'wu_dudu') ? 1.2 : 1.0;
 
-  if (stratagemId === 'taunt') {
+  if (stratagemId === 'restrain_morale') {
+    const sig = ['zhugeliang', 'simayi', 'luxun'].includes(caster.generalId);
+    const drop = sig ? 35 : 25;
+    const before = target.morale;
+    changeMorale(target, -drop, state.units);
+    target.stamina = Math.max(0, target.stamina - 10);
+    state.logs.push(`【牽制】${caster.generalName} 牽制 ${target.generalName}，士氣 ${before}→${target.morale}（-${drop}）、體力 -10${target.morale < 30 ? '，士氣低落防禦下降' : ''}！`);
+  } else if (stratagemId === 'taunt') {
     const targets =
       caster.generalId === 'zhangfei'
         ? state.units.filter((u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1)
@@ -1635,17 +1668,23 @@ export function beginSideTurn(prev: BattleState): BattleState {
     for (const u of state.units) {
       if (u.side !== nextSide || u.troops <= 0) continue;
       if (cut) {
+        const before = u.troops;
         const loss = Math.round(u.troops * (logi > 0 ? 0.01 : 0.02));
-        applyTroopDamage(u, loss, state.logs);
+        const dealt = applyTroopDamage(u, loss, state.logs);
         u.stamina = Math.max(0, u.stamina - 5); changeMorale(u, -5, state.units);
+        state.logs.push(`【斷糧】${u.generalName} 糧道被斷，損失 ${dealt} 兵（兵力 ${before}→${u.troops}）、氣力 -5、士氣 -5。`);
       } else if (state.hasPort || nextSide === 'defender') {
+        // 第十五輪：回兵逐隊寫日誌。舊版守方每回合默默回 1%（5 萬守軍回 500），
+        // 剛好抵銷箭樓齊射 500，帳看起來像工事沒扣兵。
+        const before = u.troops;
         const heal = Math.min(u.maxTroops - u.troops, Math.round(u.maxTroops * 0.01 * (1 + 0.5 * logi)));
         if (heal > 0) u.troops += heal;
-        u.stamina = Math.min(u.maxStamina, u.stamina + Math.round(5 * (1 + 0.5 * logi)));
+        const staminaGain = Math.round(5 * (1 + 0.5 * logi));
+        u.stamina = Math.min(u.maxStamina, u.stamina + staminaGain);
+        const label = state.hasPort ? '港口收益' : '守城補給';
+        state.logs.push(`【${label}】${u.generalName} 糧道暢通，回兵 ${heal}（兵力 ${before}→${u.troops}）、氣力 +${staminaGain}。`);
       }
     }
-    if (cut) state.logs.push(`【斷糧】${nextSide === 'attacker' ? '攻方' : '守方'}糧道被斷，全軍扣兵扣氣力士氣！`);
-    else if (state.hasPort) state.logs.push(`【港口收益】${nextSide === 'attacker' ? '攻方' : '守方'}糧道暢通，港口補給回兵回氣力。`);
   }
   // Tick start-of-turn effects for active side
   for (const u of state.units) {
@@ -1741,7 +1780,9 @@ export function sallyOutUnit(prev: BattleState, unitId: string): BattleState {
   unit.y = destY;
   unit.moved = true;
   state.logs.push(`【出城迎擊】${unit.generalName} 率軍衝出城門，迎戰城外敵軍！`);
-  return state;
+  // 第十五輪：出城迎擊也是移動，靠近埋火球要引爆（舊版繞過 moveBattleUnit 沒判定）
+  triggerAdjacentFireballs(state);
+  return checkBattleFinished(state);
 }
 
 // AI 守軍出城迎擊：攻方逼近城牆（3 格內）、守軍兵力不低於攻方七成時，
@@ -1769,6 +1810,10 @@ export function trySallyOut(prev: BattleState): BattleState {
       // sallyOutUnit 回傳新物件才算成功；把它的 units/logs 併回來
       state.units = next.units;
       state.logs = next.logs;
+      state.fortifications = next.fortifications;
+      state.fireTiles = next.fireTiles;
+      state.finished = next.finished;
+      state.winner = next.winner;
       moved += 1;
     }
   }
@@ -2370,11 +2415,15 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
           .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);
         state.finished = true;
         state.winner = 'attacker';
+        const loot = lootForDefeatedGenerals(state.units, 'attacker');
         state.summary = {
           attackerLosses,
           defenderLosses,
           capturedGeneralIds: [],
-          goldLooted: 200,
+          goldLooted: 200 + loot.gold,
+          lootEquipmentId: loot.equipmentId,
+          lootEquipmentName: loot.equipmentName,
+          lootFromGeneralName: loot.fromGeneralName,
         };
         state.logs.push(`【戰報】攻方獲勝！奪下 ${state.targetNodeName}。`);
         return state;
@@ -2673,11 +2722,15 @@ export function resolveFullAutoBattle(initial: BattleState): BattleState {
       .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);
     state.finished = true;
     state.winner = atkTotal >= defTotal ? 'attacker' : 'defender';
+    const loot = lootForDefeatedGenerals(state.units, state.winner);
     state.summary = {
       attackerLosses,
       defenderLosses,
       capturedGeneralIds: [],
-      goldLooted: state.winner === 'attacker' ? 200 : 100,
+      goldLooted: (state.winner === 'attacker' ? 200 : 100) + loot.gold,
+      lootEquipmentId: loot.equipmentId,
+      lootEquipmentName: loot.equipmentName,
+      lootFromGeneralName: loot.fromGeneralName,
     };
     state.logs.push(`【戰報】40 步未分勝負，依剩餘兵力判${state.winner === 'attacker' ? '攻方' : '守方'}獲勝。`);
   }
@@ -2760,6 +2813,7 @@ export function executeTactic(prev: BattleState, unitId: string, targetId: strin
     if (!state.units.some((u) => u.troops > 0 && u.x === nx && u.y === ny) && state.terrain[ny]?.[nx] !== 'wall') { target.x = nx; target.y = ny; }
     state.logs.push(`【熊手拉人】${target.generalName} 被熊手拉近，士氣 -10！`);
   }
+  triggerAdjacentFireballs(state); // 被擊退/熊手拉近埋火球也引爆
   if (target.troops <= 0) { unit.status.aweTurns = Math.max(unit.status.aweTurns || 0, 2); state.logs.push(`【威風】${unit.generalName} 以戰法擊破敵軍，威風凜凜！`); }
   else if (dealt >= target.maxTroops * 0.25) { target.status.woundedTurns = Math.max(target.status.woundedTurns || 0, 2); state.logs.push(`【負傷】${target.generalName} 被戰法重創負傷！`); }
   return checkBattleFinished(state);
@@ -2835,6 +2889,8 @@ function explodeFireShip(state: BattleState, ship: { x: number; y: number; side:
   state.logs.push(`【火船引爆】水面燃起火焰地形！`);
 }
 function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
+  // 第十五輪：回合結束時敵軍仍在埋火球相鄰格也要引爆（不分哪一方回合結束）
+  triggerAdjacentFireballs(state);
   const fortTech = state.techLevels?.[side]?.fortify || 0;
   for (const fort of state.fortifications || []) {
     if (fort.hp <= 0 || fort.side !== side) continue;
@@ -2849,11 +2905,13 @@ function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
         .sort((a, b) => manhattan(a.x, a.y, fort.x, fort.y) - manhattan(b.x, b.y, fort.x, fort.y));
       if (targets[0]) {
         const dmg = Math.round((fort.kind === 'arrowTower' ? 500 : 700) * (1 + 0.25 * fortTech));
+        const before = targets[0].troops;
         const dealt = applyTroopDamage(targets[0], dmg, state.logs);
-        state.logs.push(`【${def.name}齊射】回合結束自動攻擊 ${targets[0].generalName}，造成 ${dealt} 傷！`);
+        state.logs.push(`【${def.name}齊射】回合結束自動攻擊 ${targets[0].generalName}，造成 ${dealt} 傷（兵力 ${before}→${targets[0].troops}）！`);
         if (fort.kind === 'catapult') for (const o of targets.filter((e) => e.id !== targets[0].id && manhattan(e.x, e.y, targets[0].x, targets[0].y) === 1)) {
+          const ob = o.troops;
           const d2 = applyTroopDamage(o, Math.round(dmg * 0.5), state.logs);
-          state.logs.push(`【投石台】範圍波及 ${o.generalName}，造成 ${d2} 傷！`);
+          state.logs.push(`【投石台】範圍波及 ${o.generalName}，造成 ${d2} 傷（兵力 ${ob}→${o.troops}）！`);
         }
       }
     }
@@ -2875,4 +2933,46 @@ function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
     f.turns -= 1; if (f.turns > 0) remainFire.push(f);
   }
   state.fireTiles = remainFire;
+}
+
+
+// ===== 第十六輪：消耗道具與休息 =====
+export function useBattleItem(prev: BattleState, unitId: string, itemId: string): BattleState {
+  const def = BATTLE_ITEM_MAP[itemId];
+  const unit0 = prev.units.find((u) => u.id === unitId);
+  if (!def || !unit0 || prev.finished || prev.duel) return prev;
+  if (unit0.acted || unit0.troops <= 0 || unit0.side !== prev.activeSide) return prev;
+  const bag = prev.items?.[unit0.side] || {};
+  if ((bag[itemId] || 0) <= 0) return prev;
+  const state: BattleState = structuredClone(prev);
+  const unit = state.units.find((u) => u.id === unitId)!;
+  state.items = { ...(state.items || {}), [unit.side]: { ...(state.items?.[unit.side] || {}), [itemId]: Math.max(0, (state.items?.[unit.side]?.[itemId] || 0) - 1) } };
+  if (itemId === 'herb') {
+    const heal = Math.min(unit.maxTroops - unit.troops, Math.round(unit.maxTroops * 0.15));
+    unit.troops += heal;
+    state.logs.push(`【道具】${unit.generalName} 使用回春草，恢復 ${heal} 兵（兵力 ${unit.troops}/${unit.maxTroops}）。`);
+  } else if (itemId === 'wine') {
+    unit.stamina = Math.min(unit.maxStamina, unit.stamina + 30);
+    changeMorale(unit, 10, state.units);
+    state.logs.push(`【道具】${unit.generalName} 飲壯行酒，體力 +30（${unit.stamina}/${unit.maxStamina}）、士氣 +10（${unit.morale}）。`);
+  } else if (itemId === 'clear') {
+    unit.status.confusedTurns = 0;
+    unit.status.burnTurns = 0;
+    state.logs.push(`【道具】${unit.generalName} 服清心丹，解除混亂與灼燒。`);
+  }
+  unit.acted = true;
+  return state;
+}
+
+/** 休息：本回合不攻擊，體力 +15、士氣 +5，行動結束。 */
+export function restBattleUnit(prev: BattleState, unitId: string): BattleState {
+  const unit0 = prev.units.find((u) => u.id === unitId);
+  if (!unit0 || prev.finished || prev.duel || unit0.acted || unit0.troops <= 0 || unit0.side !== prev.activeSide) return prev;
+  const state: BattleState = structuredClone(prev);
+  const unit = state.units.find((u) => u.id === unitId)!;
+  unit.stamina = Math.min(unit.maxStamina, unit.stamina + 15);
+  changeMorale(unit, 5, state.units);
+  unit.acted = true;
+  state.logs.push(`【休息】${unit.generalName} 原地休息，體力 +15（${unit.stamina}/${unit.maxStamina}）、士氣 +5（${unit.morale}）。`);
+  return state;
 }
