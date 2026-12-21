@@ -195,11 +195,12 @@ export function getShopPrice(tier: 'common' | 'elite' | 'legend' = 'common'): nu
 }
 
 export function getCommandCap(general: General): number {
-  return 30000 + (general.level - 1) * 5000 + general.stats.tong * 300;
+  // 第十六輪：統兵上限等級貢獻照 Lv30 封頂，99 級不會帶 50 萬兵
+  return 30000 + Math.min(general.level - 1, 29) * 5000 + general.stats.tong * 300;
 }
 
 export function applyLevelUp(general: General): General {
-  if (general.level >= 30) return general;
+  if (general.level >= 99) return general; // 第十六輪等級上限 99
   const nextLevel = general.level + 1;
   // 加點封頂 100：不超過種子資料 25–100 的尺度
   const stats: GeneralStats = {
@@ -209,7 +210,7 @@ export function applyLevelUp(general: General): General {
     zheng: Math.min(100, general.stats.zheng + (general.primaryStat === 'zheng' ? 2 : 1)),
     mei: Math.min(100, general.stats.mei + (general.primaryStat === 'mei' ? 2 : 1)),
   };
-  const maxStamina = general.maxStamina + 3;
+  const maxStamina = Math.min(250, general.maxStamina + 3); // 體力上限封頂 250
   // 官職隨等級自動晉升（Lv10 偏將軍／Lv20 征西將軍／Lv30 大將軍），不降級
   const levelRank = (nextLevel >= 30 ? 3 : nextLevel >= 20 ? 2 : nextLevel >= 10 ? 1 : 0) as 0 | 1 | 2 | 3;
   const rank = Math.max(general.rank, levelRank) as 0 | 1 | 2 | 3;

@@ -72,9 +72,9 @@ describe('第十五輪工事帳目與埋火球', () => {
     expect(tacticForUnit(u).name).toBe('熊手拉人');
     const board = readSrc('../../components/BattleBoard.tsx');
     const howto = readSrc('../../components/HowToPlayModal.tsx');
-    expect(board).toContain("['fire', 'siege_starve'");
+    expect(board).toContain("'restrain_morale', 'fire', 'siege_starve'");
     expect(board).toContain('艨艟/樓船/錦帆水軍');
     expect(howto).toContain('諸葛亮智100也能用');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v8');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
   });
 });

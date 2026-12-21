@@ -64,7 +64,7 @@ export const TutorialModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           )}
         </div>
         <div className="hint-text" style={{ marginTop: 8 }}>
-          兵種 25 種、計謀 42 計、名將 92 位：細節隨時按「❓ 怎麼玩」看完整介紹（大廳、大地圖、戰鬥畫面都能開），計謀看大廳的「三國計謀圖鑑」。
+          兵種 25 種、計謀 43 計、名將 92 位：細節隨時按「❓ 怎麼玩」看完整介紹（大廳、大地圖、戰鬥畫面都能開），計謀看大廳的「三國計謀圖鑑」。
         </div>
       </div>
     </div>

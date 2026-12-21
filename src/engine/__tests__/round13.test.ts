@@ -133,7 +133,7 @@ describe('進攻能派五萬人且守城留人（主城 9 萬派 6 萬留 3 萬�
 
   it('接線：武將駐主城、距離算糧耗、一鍵派兵留守、剩餘守軍顯示、怎麼玩與離線版本', () => {
     const app = readSrc('../../App.tsx');
-    expect(app).toContain('(!cfg.scenarioId || !g.cityId)');
+    expect(app).toContain('(!cfg.scenarioId || cfg.quickExperience || !g.cityId)'); // 第十六輪快速體驗也駐主城
     expect(app).toContain('reachableAttackOrigins(nodes, selectedNode.id, playerFaction)');
     expect(app).toContain('distance: attackDistance');
     expect(app).toContain('path: attackPath');
@@ -145,6 +145,6 @@ describe('進攻能派五萬人且守城留人（主城 9 萬派 6 萬留 3 萬�
     const how = readSrc('../../components/HowToPlayModal.tsx');
     expect(how).toContain('留 3 萬守城');
     expect(how).toContain('成都→劍閣→漢中→長安');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v8');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
   });
 });

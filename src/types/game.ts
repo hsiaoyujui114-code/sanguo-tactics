@@ -3,6 +3,8 @@ export type FactionId = 'wei' | 'shu' | 'wu' | 'qun' | 'nanman' | 'neutral';
 export type GameMode = 'quick' | 'battle_royale';
 // 第七輪
 export type Difficulty = 'easy' | 'normal' | 'hard';
+// 第十六輪我軍等級選擇
+export type ArmyLevelMode = 'original' | 'catch_up' | 'level99';
 // 第十一輪新增：黃巾之亂 huangjin／董卓討伐 dongzhuo／荊州爭奪 jingzhou／北伐後期 beifa
 export type ScenarioId =
   | 'guandu'
@@ -82,7 +84,7 @@ export interface General {
   title?: string; // 稱號（如曹操「魏武帝」）
   faction: Exclude<FactionId, 'neutral'>;
   primaryStat: keyof GeneralStats;
-  level: number;        // 1..30
+  level: number;        // 1..99（第十六輪全軍99級；官職仍 Lv30 封頂）
   exp: number;
   rank: 0 | 1 | 2 | 3;  // 0:無 1:偏將軍(Lv10) 2:征西將軍(Lv20) 3:大將軍/軍師祭酒(Lv30)
   stats: GeneralStats;
@@ -289,6 +291,7 @@ export interface BattleUnit {
   equippedStratagems: string[];
   equipment: { weapon?: string; horse?: string; book?: string };
   rank: 0 | 1 | 2 | 3;
+  level?: number; // 第十六輪武將等級（戰鬥加成用，舊存檔可缺＝1）
   isWallGate?: boolean;
 }
 
@@ -344,6 +347,7 @@ export interface BattleState {
   fireTiles?: { x: number; y: number; turns: number; side: 'attacker' | 'defender' }[];
   fireShips?: { id: string; x: number; y: number; side: 'attacker' | 'defender'; turns: number }[];
   tpEarned?: Partial<Record<'attacker' | 'defender', number>>;
+  items?: Partial<Record<'attacker' | 'defender', Record<string, number>>>; // 第十六輪消耗道具背包（每方）
   techLevels?: Partial<Record<'attacker' | 'defender', Record<string, number>>>;
   twoPlayerLocal?: boolean;
   hasPort?: boolean;
@@ -356,6 +360,9 @@ export interface BattleState {
     defenderLosses: number;
     capturedGeneralIds: string[];
     goldLooted: number;
+    lootEquipmentId?: string; // 第十六輪繳獲裝備
+    lootEquipmentName?: string;
+    lootFromGeneralName?: string;
   };
 }
 
@@ -436,6 +443,7 @@ export interface FactionEconomy {
   reputation?: number; // 第七輪名聲 0..100（背叛/處斬下降，聯姻/釋放上升）
   tp?: number; // 第十四輪 TP（戰鬥/佔城賺取，研發科技）
   techLevels?: Record<string, number>; // 第十四輪科技等級
+  items?: Record<string, number>; // 第十六輪消耗道具背包
   supplyReductionActive?: boolean; // 釜底抽薪 debuff turns
   supplyDebuffTurns?: number;
 }
@@ -481,4 +489,6 @@ export interface RoomConfig {
   useCustomGeneral?: boolean; // 第七輪自創武將加入開局
   storyMode?: boolean; // 第十一輪劇情模式（開局對話選擇影響金糧名聲士氣）
   twoPlayerLocal?: boolean; // 第十四輪雙人同機：2P 操作守方
+  armyLevelMode?: ArmyLevelMode; // 第十六輪我軍等級選擇
+  quickExperience?: boolean; // 第十六輪快速體驗跳關：開局直接進戰役戰場
 }

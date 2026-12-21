@@ -275,7 +275,7 @@ describe('怎麼玩介紹', () => {
       '存檔',
       '離線',
       '92 位',
-      '42',
+      '43', // 第十六輪牽制後共43計
     ]) {
       expect(text).toContain(keyword);
     }
@@ -291,6 +291,6 @@ describe('怎麼玩介紹', () => {
     expect(board).toContain('HowToPlayModal');
     expect(board).toContain('全體攻擊');
     expect(board).toContain('部分攻擊');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v8');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
   });
 });

@@ -266,7 +266,7 @@ describe('多武將出征與圍攻', () => {
 
 describe('《三國演義》新計謀', () => {
   it('計謀總數 36 → 42，新 6 計都在表裡、有射程與耗體', () => {
-    expect(STRATAGEMS.length).toBe(42);
+    expect(STRATAGEMS.length).toBe(43); // 第十六輪牽制
     for (const id of ['siege_starve', 'tunnel', 'feigned_retreat', 'raid_supply', 'surrender', 'challenge']) {
       const s = STRATAGEM_MAP[id];
       expect(s).toBeDefined();

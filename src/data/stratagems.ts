@@ -1,6 +1,19 @@
 import { StratagemDefinition } from '../types/game';
 
 export const STRATAGEMS: StratagemDefinition[] = [
+  // ===== 第十六輪牽制（降士氣專門計） =====
+  {
+    id: 'restrain_morale',
+    name: '牽制',
+    zhiThreshold: 50,
+    staminaCost: 8,
+    range: 3,
+    cooldown: 2,
+    scope: 'battle',
+    effectDesc: '牽制敵軍：目標士氣 -25、體力 -10，士氣低於 30 防禦再降；專門打士氣，不造成兵力傷害',
+    signatureGenerals: ['zhugeliang', 'simayi', 'luxun'],
+    signatureDesc: '諸葛亮／司馬懿／陸遜：士氣額外 -10（共 -35）',
+  },
   // ===== 門檻 50 (初級) =====
   {
     id: 'taunt',

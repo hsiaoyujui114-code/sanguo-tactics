@@ -46,6 +46,6 @@ describe('第十一輪整合接線', () => {
     expect(text).toContain('黃巾之亂');
     expect(text).toContain('投石車');
     expect(text).toContain('排行榜');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v8');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
   });
 });

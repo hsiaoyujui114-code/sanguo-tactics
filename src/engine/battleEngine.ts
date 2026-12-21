@@ -32,6 +32,8 @@ import {
 } from './combat';
 import { generateBattleTerrain } from '../utils/battleTerrain';
 import { TACTICS, FORT_MAP } from '../data/round14';
+import { BATTLE_ITEM_MAP } from '../data/round16';
+import { lootForDefeatedGenerals } from '../utils/round16';
 import type { FortificationKind } from '../types/game';
 
 export { generateBattleTerrain };
@@ -120,6 +122,7 @@ export function makeBattleUnit(
     extraMoveTiles: 0,
     forcedMarchUsed: false,
     tacticCooldownTurns: 0,
+    level: m.general.level,
     equippedStratagems: [...m.general.equippedStratagems],
     equipment: { ...m.general.equipment },
     rank: m.general.rank,
@@ -144,6 +147,7 @@ export function createBattleState(params: {
   twoPlayerLocal?: boolean;
   hasPort?: boolean;
   supplyCutSides?: BattleState['supplyCutSides'];
+  items?: BattleState['items']; // 第十六輪道具背包
 }): BattleState {
   const isSiege = params.node.type === 'city' || params.node.type === 'pass';
   const gridSize: 8 | 10 = isSiege ? 10 : 8;
@@ -272,6 +276,7 @@ export function createBattleState(params: {
     twoPlayerLocal: Boolean(params.twoPlayerLocal),
     hasPort: Boolean(params.hasPort || params.node.type === 'ferry'),
     supplyCutSides: params.supplyCutSides || {},
+    items: params.items || {},
     duel: null,
     finished: false,
     winner: null,
@@ -450,12 +455,17 @@ export function checkBattleFinished(state: BattleState): BattleState {
 
     state.finished = true;
     state.winner = winner;
+    const loot = lootForDefeatedGenerals(state.units, winner);
     state.summary = {
       attackerLosses,
       defenderLosses,
       capturedGeneralIds,
-      goldLooted: winner === 'attacker' ? 200 : 100,
+      goldLooted: (winner === 'attacker' ? 200 : winner === 'defender' ? 100 : 0) + loot.gold,
+      lootEquipmentId: loot.equipmentId,
+      lootEquipmentName: loot.equipmentName,
+      lootFromGeneralName: loot.fromGeneralName,
     };
+    if (loot.gold > 0) state.logs.push(`【繳獲】打敗名將繳獲 ${loot.gold} 金${loot.equipmentName ? `，並從${loot.fromGeneralName}身上繳獲【${loot.equipmentName}】` : ''}！`);
     state.logs.push(
       winner === 'draw'
         ? `【戰報】雙方同歸於盡，平手！`
@@ -1003,7 +1013,14 @@ export function castBattleStratagem(
 
   const duduBoost = hasActiveBond(caster, state.units, 'wu_dudu') ? 1.2 : 1.0;
 
-  if (stratagemId === 'taunt') {
+  if (stratagemId === 'restrain_morale') {
+    const sig = ['zhugeliang', 'simayi', 'luxun'].includes(caster.generalId);
+    const drop = sig ? 35 : 25;
+    const before = target.morale;
+    changeMorale(target, -drop, state.units);
+    target.stamina = Math.max(0, target.stamina - 10);
+    state.logs.push(`【牽制】${caster.generalName} 牽制 ${target.generalName}，士氣 ${before}→${target.morale}（-${drop}）、體力 -10${target.morale < 30 ? '，士氣低落防禦下降' : ''}！`);
+  } else if (stratagemId === 'taunt') {
     const targets =
       caster.generalId === 'zhangfei'
         ? state.units.filter((u) => u.side !== caster.side && u.troops > 0 && manhattan(u.x, u.y, target.x, target.y) <= 1)
@@ -2398,11 +2415,15 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
           .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);
         state.finished = true;
         state.winner = 'attacker';
+        const loot = lootForDefeatedGenerals(state.units, 'attacker');
         state.summary = {
           attackerLosses,
           defenderLosses,
           capturedGeneralIds: [],
-          goldLooted: 200,
+          goldLooted: 200 + loot.gold,
+          lootEquipmentId: loot.equipmentId,
+          lootEquipmentName: loot.equipmentName,
+          lootFromGeneralName: loot.fromGeneralName,
         };
         state.logs.push(`【戰報】攻方獲勝！奪下 ${state.targetNodeName}。`);
         return state;
@@ -2701,11 +2722,15 @@ export function resolveFullAutoBattle(initial: BattleState): BattleState {
       .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);
     state.finished = true;
     state.winner = atkTotal >= defTotal ? 'attacker' : 'defender';
+    const loot = lootForDefeatedGenerals(state.units, state.winner);
     state.summary = {
       attackerLosses,
       defenderLosses,
       capturedGeneralIds: [],
-      goldLooted: state.winner === 'attacker' ? 200 : 100,
+      goldLooted: (state.winner === 'attacker' ? 200 : 100) + loot.gold,
+      lootEquipmentId: loot.equipmentId,
+      lootEquipmentName: loot.equipmentName,
+      lootFromGeneralName: loot.fromGeneralName,
     };
     state.logs.push(`【戰報】40 步未分勝負，依剩餘兵力判${state.winner === 'attacker' ? '攻方' : '守方'}獲勝。`);
   }
@@ -2908,4 +2933,46 @@ function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
     f.turns -= 1; if (f.turns > 0) remainFire.push(f);
   }
   state.fireTiles = remainFire;
+}
+
+
+// ===== 第十六輪：消耗道具與休息 =====
+export function useBattleItem(prev: BattleState, unitId: string, itemId: string): BattleState {
+  const def = BATTLE_ITEM_MAP[itemId];
+  const unit0 = prev.units.find((u) => u.id === unitId);
+  if (!def || !unit0 || prev.finished || prev.duel) return prev;
+  if (unit0.acted || unit0.troops <= 0 || unit0.side !== prev.activeSide) return prev;
+  const bag = prev.items?.[unit0.side] || {};
+  if ((bag[itemId] || 0) <= 0) return prev;
+  const state: BattleState = structuredClone(prev);
+  const unit = state.units.find((u) => u.id === unitId)!;
+  state.items = { ...(state.items || {}), [unit.side]: { ...(state.items?.[unit.side] || {}), [itemId]: Math.max(0, (state.items?.[unit.side]?.[itemId] || 0) - 1) } };
+  if (itemId === 'herb') {
+    const heal = Math.min(unit.maxTroops - unit.troops, Math.round(unit.maxTroops * 0.15));
+    unit.troops += heal;
+    state.logs.push(`【道具】${unit.generalName} 使用回春草，恢復 ${heal} 兵（兵力 ${unit.troops}/${unit.maxTroops}）。`);
+  } else if (itemId === 'wine') {
+    unit.stamina = Math.min(unit.maxStamina, unit.stamina + 30);
+    changeMorale(unit, 10, state.units);
+    state.logs.push(`【道具】${unit.generalName} 飲壯行酒，體力 +30（${unit.stamina}/${unit.maxStamina}）、士氣 +10（${unit.morale}）。`);
+  } else if (itemId === 'clear') {
+    unit.status.confusedTurns = 0;
+    unit.status.burnTurns = 0;
+    state.logs.push(`【道具】${unit.generalName} 服清心丹，解除混亂與灼燒。`);
+  }
+  unit.acted = true;
+  return state;
+}
+
+/** 休息：本回合不攻擊，體力 +15、士氣 +5，行動結束。 */
+export function restBattleUnit(prev: BattleState, unitId: string): BattleState {
+  const unit0 = prev.units.find((u) => u.id === unitId);
+  if (!unit0 || prev.finished || prev.duel || unit0.acted || unit0.troops <= 0 || unit0.side !== prev.activeSide) return prev;
+  const state: BattleState = structuredClone(prev);
+  const unit = state.units.find((u) => u.id === unitId)!;
+  unit.stamina = Math.min(unit.maxStamina, unit.stamina + 15);
+  changeMorale(unit, 5, state.units);
+  unit.acted = true;
+  state.logs.push(`【休息】${unit.generalName} 原地休息，體力 +15（${unit.stamina}/${unit.maxStamina}）、士氣 +5（${unit.morale}）。`);
+  return state;
 }

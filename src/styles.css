@@ -1954,3 +1954,34 @@ html[data-skip-animations='true'] .battle-anim-allout {
 .damage-float{position:absolute;right:-4px;top:-10px;color:#fca5a5;font-weight:800;font-size:12px;text-shadow:0 1px 2px #000;animation:dmgFloat .9s ease-out;z-index:3}
 .unit-token{position:relative;transition:transform .25s ease}
 @keyframes dmgFloat{from{transform:translateY(4px);opacity:1}to{transform:translateY(-10px);opacity:0}}
+
+
+/* 第十六輪：2.5D 立體人物、劇情場景、小地圖、移動選單 */
+.standee-figure { display:block; margin:0 auto; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+@keyframes standee-bob { 0%,100% { translate: 0 0; } 50% { translate: 0 -2px; } }
+.standee-idle { animation: standee-bob 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .standee-idle { animation: none; } }
+.tile-focus { outline: 3px solid #fbbf24; outline-offset: -3px; }
+.battle-objective { width:100%; padding:6px 10px; border:1px solid #c9a25e; border-radius:8px; background:rgba(23,18,12,.85); color:#fde68a; font-weight:700; }
+.move-menu { border:2px solid #fbbf24; border-radius:10px; padding:8px; background:rgba(251,191,36,.12); }
+.duel-ready { color:#fbbf24; font-weight:800; }
+.enemy-chip { opacity:.85; }
+.quick-exp-box { max-width:980px; margin:18px auto 0; padding:14px; border:1px solid #c9a25e; border-radius:14px; background:rgba(23,18,12,.78); }
+.minimap { position:absolute; left:12px; bottom:12px; width:168px; z-index:6; border:1px solid #c9a25e; border-radius:10px; overflow:hidden; background:rgba(23,18,12,.9); }
+.minimap-svg { display:block; width:100%; height:auto; }
+.minimap-label { font-size:11px; text-align:center; color:#fde68a; padding:2px; }
+.map-standees { position:absolute; right:12px; bottom:12px; z-index:6; display:flex; gap:6px; padding:6px 8px; border:1px solid #c9a25e; border-radius:12px; background:rgba(23,18,12,.82); }
+.map-standee { text-align:center; font-size:11px; color:#f5ebd6; }
+.story-scene-card { max-width:860px; }
+.story-stage { position:relative; height:320px; border:2px solid #c9a25e; border-radius:14px; overflow:hidden; background:#2a2118; }
+.story-stage-bg { position:absolute; inset:0; width:100%; height:100%; }
+.story-actors { position:absolute; inset:0; }
+.story-actor { position:absolute; text-align:center; transition:all .35s ease; }
+.story-actor-name { display:inline-block; padding:1px 8px; border-radius:999px; background:rgba(23,18,12,.85); color:#f5ebd6; font-size:12px; border:1px solid #c9a25e; }
+.story-actor-name.speaking { background:#991b1b; color:#fff; font-weight:800; }
+.story-dialogue { width:100%; display:flex; gap:12px; align-items:center; text-align:left; margin-top:10px; padding:12px; border:2px solid #c9a25e; border-radius:14px; background:linear-gradient(160deg,#3b2c1c,#241b10); color:#f5ebd6; cursor:pointer; min-height:84px; }
+.story-dialogue-body { display:flex; flex-direction:column; gap:4px; font-size:16px; line-height:1.55; }
+.story-dialogue-body small { color:#fbbf24; }
+.story-dialogue-seal { width:54px; height:54px; display:grid; place-items:center; border-radius:12px; background:#991b1b; color:#fff; font-size:24px; font-weight:800; flex:0 0 auto; }
+.story-choices { margin-top:10px; }
+@media (max-width:640px){ .story-stage{height:260px} .minimap{width:124px} .map-standees{display:none} }
