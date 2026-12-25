@@ -442,7 +442,11 @@ export function checkBattleFinished(state: BattleState): BattleState {
     const winner: 'attacker' | 'defender' | 'draw' = quickTimeout
       ? atkRemain === defRemain ? 'draw' : atkRemain > defRemain ? 'attacker' : 'defender'
       : !atkAlive && !defAlive ? 'draw' : atkAlive ? 'attacker' : 'defender';
-    if (quickTimeout) state.logs.push(`【快速遊玩】已達 ${state.quickPlay!.maxTurns} 回合上限，以剩餘兵力判定：攻方 ${atkRemain}、守方 ${defRemain}。`);
+    if (quickTimeout) {
+      // 回合數在換邊時先 +1 才判定（上限 4 會變第 5 回合），結算/記錄一律寫上限值。
+      state.turn = state.quickPlay!.maxTurns;
+      state.logs.push(`【快速遊玩】已達 ${state.quickPlay!.maxTurns} 回合上限，以剩餘兵力判定：攻方 ${atkRemain}、守方 ${defRemain}。`);
+    }
     const attackerLosses = state.units
       .filter((u) => u.side === 'attacker')
       .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);

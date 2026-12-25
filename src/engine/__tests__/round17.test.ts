@@ -181,6 +181,6 @@ describe('第十七輪修復', () => {
     expect(app).toContain('政令點 ${restoredEcon.actionPoints}');
     expect(board).toContain('fortificationBuildError');
     expect(board).toContain('工事還選著，請再點一格');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v13');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v14');
   });
 });

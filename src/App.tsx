@@ -936,16 +936,17 @@ export function App() {
     const score = quickPlayScore(finalBattle, playerSide);
     const won = finalBattle.winner === playerSide;
     const mode = `quick${qp.teamSize}v${qp.teamSize}`;
+    const recordTurns = Math.min(finalBattle.turn, qp.maxTurns);
     addLocalScore({
       name: qp.playerName || '玩家', faction: qp.playerFaction, score,
-      cities: 0, turns: finalBattle.turn, date: new Date().toISOString(), mode,
+      cities: 0, turns: recordTurns, date: new Date().toISOString(), mode,
     });
-    pushLog(`【快速遊玩結算】${won ? '勝利' : finalBattle.winner === 'draw' ? '平手' : '敗北'}，得分 ${score} 分（${qp.teamSize}對${qp.teamSize}，第 ${finalBattle.turn} 回合），已記本機排行榜。`);
+    pushLog(`【快速遊玩結算】${won ? '勝利' : finalBattle.winner === 'draw' ? '平手' : '敗北'}，得分 ${score} 分（${qp.teamSize}對${qp.teamSize}，第 ${recordTurns} 回合），已記本機排行榜。`);
     void submitQuickPlayScore({
       name: qp.playerName || '玩家', faction: qp.playerFaction, score,
-      cities: 0, turns: finalBattle.turn, date: new Date().toISOString(), mode,
+      cities: 0, turns: recordTurns, date: new Date().toISOString(), mode,
     }).then((res) => pushLog(`【全玩家排行榜】${res.reason}`));
-    void cfAddRecord({ name: qp.playerName || '玩家', mode, result: finalBattle.winner === 'draw' ? 'draw' : won ? 'win' : 'lose', score, turns: finalBattle.turn, detail: `${qp.teamSize}對${qp.teamSize}` });
+    void cfAddRecord({ name: qp.playerName || '玩家', mode, result: finalBattle.winner === 'draw' ? 'draw' : won ? 'win' : 'lose', score, turns: recordTurns, detail: `${qp.teamSize}對${qp.teamSize}` });
     recordRound19Battle(finalBattle, finalBattle.winner === 'draw' ? null : won, score);
     if (qp.opponent === 'online' && qp.roomCode) void leaveOnlineRoom(qp.roomCode);
     setBattle(null);

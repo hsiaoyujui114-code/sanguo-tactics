@@ -75,6 +75,50 @@ describe('第二十輪 Cloudflare 排行榜接線', () => {
     expect(modal).toContain('我的雲端記錄');
     expect(worker).toContain('CREATE'.length ? '/api/scores' : '');
     expect(worker).toContain('/api/records');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v13');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v14');
+  });
+});
+
+import { createInitialGenerals, getFactionSeeds } from '../../data/generals';
+import { endBattleSideTurn } from '../battleEngine';
+import { createQuickPlayBattle, defaultQuickLoadout, quickPlayScore, sanitizeQuickPlayConfig } from '../../utils/round18';
+import { generateRandomMap } from '../../utils/round19';
+import { onlineStatusText } from '../../utils/firebaseOnline';
+
+describe('第二十輪小修（實測3問題）', () => {
+  it('換一張新種子同時寫回種子輸入框，初始地圖也用同一個種子', () => {
+    const panel = readSrc('../../components/Round19Panel.tsx');
+    expect(panel).toContain('setSeed(nextSeed)');
+    expect(panel).toContain('generateRandomMap(nextSeed, editMap.size)');
+    expect(panel).toContain('generateRandomMap(seed, 10)');
+    expect(generateRandomMap(12616, 10).name).toContain('12616');
+  });
+
+  it('回合上限 4 結算回合數寫 4 不是 5，分數扣回合也封頂', () => {
+    const generals = createInitialGenerals('shu', false, []);
+    const cfg = sanitizeQuickPlayConfig({
+      teamSize: 1, battleKind: 'field', mapSize: 'small', maxTurns: 4,
+      playerFaction: 'shu', enemyFaction: 'wei',
+      loadout: defaultQuickLoadout(getFactionSeeds('shu').slice(0, 3).map((g) => g.id), 'field'),
+      items: {}, opponent: 'ai', playerName: '測試',
+    });
+    let battle = createQuickPlayBattle(cfg, generals);
+    battle = { ...battle, turn: 5 };
+    battle.units = battle.units.map((u) => u.side === 'defender' ? { ...u, troops: 100 } : u);
+    const ended = endBattleSideTurn(battle);
+    expect(ended.finished).toBe(true);
+    expect(ended.turn).toBe(4);
+    expect(quickPlayScore({ ...ended, turn: 5 }, 'attacker')).toBe(quickPlayScore({ ...ended, turn: 4 }, 'attacker'));
+    expect(readSrc('../../App.tsx')).toContain('const recordTurns = Math.min(finalBattle.turn, qp.maxTurns)');
+  });
+
+  it('文案分開寫：Cloudflare 排行榜記錄已上線、連線對戰等 Firebase', () => {
+    const text = onlineStatusText();
+    expect(text).toContain('Cloudflare 已上線');
+    expect(text).toContain('連線對戰後台尚未設定');
+    expect(text).not.toContain('全玩家排行榜都還不能用');
+    const modal = readSrc('../../components/QuickPlayModal.tsx');
+    expect(modal).toContain('玩家計數、排行榜、對局記錄走 Cloudflare 已上線');
+    expect(modal).toContain('連線對戰（Firebase）尚未設定');
   });
 });

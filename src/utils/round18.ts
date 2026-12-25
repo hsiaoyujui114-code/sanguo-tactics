@@ -161,7 +161,7 @@ const draw = battle.winner === 'draw';
 const score = (won? 1000: draw? 400: 100)
 + Math.round((remain / max) * 500)
 + Math.min(500, Math.round(kills / 100))
-- Math.max(0, battle.turn - 1) * 10;
+- Math.max(0, Math.min(battle.turn, battle.quickPlay?.maxTurns ?? battle.turn) - 1) * 10;
 return Math.max(0, Math.min(QUICK_SCORE_MAX, score));
 }
 

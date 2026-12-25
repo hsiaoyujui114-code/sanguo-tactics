@@ -166,7 +166,7 @@ export const QuickPlayModal: React.FC<Props> = ({ onClose, onStartGame }) => {
         </div>
         <p className="hint-text">
           時間不多就打這個：選好戰場、武將、兵種、武器道具，一頁選完直接開打，{maxTurns} 回合內分勝負。
-          連線是不同手機／電腦各下各的令，不是同機輪流。{isCloudConfigured() ? '' : '後台尚未設定時可先打 AI，連線按鈕會誠實告訴你還沒設定，不會假裝連上。'}
+          連線是不同手機／電腦各下各的令，不是同機輪流。{isCloudConfigured() ? '' : '玩家計數、排行榜、對局記錄走 Cloudflare 已上線；連線對戰（Firebase）尚未設定時可先打 AI，連線按鈕會誠實告訴你還沒設定，不會假裝連上。'}
         </p>
 
         <div className="quick-play-grid">
