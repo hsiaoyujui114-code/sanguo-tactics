@@ -205,7 +205,7 @@ describe('第十八輪 Firebase 未設定誠實回報', () => {
     expect(setup).toContain('hsiaoyujui114-code.github.io');
     expect(setup).toContain('match /rooms/{code}');
     expect(setup).toContain('match /players/{uid}');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v13');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v14');
     expect(readSrc('../../cloud-config.ts')).toContain('= null');
   });
 });

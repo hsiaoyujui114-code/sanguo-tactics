@@ -20,7 +20,7 @@ export interface OnlineResult {
 }
 
 export const ONLINE_NOT_CONFIGURED =
-  '後台尚未設定（Firebase config 還是空的）：連線、玩家計數、全玩家排行榜都還不能用。快速遊玩可以先打 AI；照 FIREBASE_SETUP.md 設定好就能不同機連線。';
+  '玩家計數、全玩家排行榜、對局記錄走 Cloudflare 已上線；連線對戰後台尚未設定（Firebase config 還是空的），房間碼／快速配對還不能用，快速遊玩可先打 AI。照 FIREBASE_SETUP.md 設定好就能不同機連線。';
 
 export function onlineStatusText(): string {
   return isCloudConfigured()

@@ -52,7 +52,7 @@ export const Round19Panel: React.FC<Props> = ({ onClose, context, onStartCustomB
   const [gachaResults, setGachaResults] = useState<string[]>([]);
   const [rarityFilter, setRarityFilter] = useState<'all' | 'SSR' | 'SR' | 'R'>('all');
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 90000) + 1000);
-  const [editMap, setEditMap] = useState<CustomBattleMap>(() => generateRandomMap(12345, 10));
+  const [editMap, setEditMap] = useState<CustomBattleMap>(() => generateRandomMap(seed, 10));
   const [shareText, setShareText] = useState('');
   const [friendName, setFriendName] = useState('');
   const [friendCode, setFriendCode] = useState('');
@@ -221,7 +221,7 @@ export const Round19Panel: React.FC<Props> = ({ onClose, context, onStartCustomB
             <div className="round19-row">
               <label>種子 <input type="number" value={seed} onChange={(e) => setSeed(Number(e.target.value) || 1)} style={{ width: 90 }} /></label>
               <button className="btn-secondary btn-sm" onClick={() => setEditMap(generateRandomMap(seed, editMap.size))}>產生隨機地圖</button>
-              <button className="btn-mini" onClick={() => setEditMap(generateRandomMap(Math.floor(Math.random() * 90000) + 1000, editMap.size))}>換一張</button>
+              <button className="btn-mini" onClick={() => { const nextSeed = Math.floor(Math.random() * 90000) + 1000; setSeed(nextSeed); setEditMap(generateRandomMap(nextSeed, editMap.size)); }}>換一張</button>
               <select value={editMap.size} onChange={(e) => setEditMap(generateRandomMap(seed, Number(e.target.value) as 8 | 10))}>
                 <option value={8}>8×8</option><option value={10}>10×10</option>
               </select>

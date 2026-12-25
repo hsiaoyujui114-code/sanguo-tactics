@@ -217,7 +217,7 @@ describe('round19 social season records', () => {
 
   it('sw 版號 v12、中心入口存在', () => {
     const sw = readSrc('../../../public/sw.js');
-    expect(sw).toContain('sanguo-offline-v13');
+    expect(sw).toContain('sanguo-offline-v14');
     const lobby = readSrc('../../components/Lobby.tsx');
     expect(lobby).toContain('第十九輪中心');
     const app = readSrc('../../App.tsx');
