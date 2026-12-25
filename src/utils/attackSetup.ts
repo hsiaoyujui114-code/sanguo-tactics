@@ -88,7 +88,8 @@ export function findAttackPath(
   nodes: MapNode[],
   originId: string,
   targetId: string,
-  faction: FactionId
+  faction: FactionId,
+  passThroughFactions: FactionId[] = [] // 第十九輪借道：可穿越這些勢力的城池
 ): string[] | null {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const origin = byId.get(originId);
@@ -109,7 +110,7 @@ export function findAttackPath(
         while (p) { path.unshift(p); p = prev.get(p) ?? null; }
         return path;
       }
-      if (nb.owner !== faction) continue; // 中途只能走我方城池
+      if (nb.owner !== faction && !passThroughFactions.includes(nb.owner)) continue; // 中途走我方城池（借道勢力也可）
       prev.set(nbId, curId);
       queue.push(nbId);
     }
@@ -120,11 +121,11 @@ export function findAttackPath(
 export interface ReachableAttackOrigin { origin: MapNode; path: string[]; garrisonTotal: number }
 
 /** 能進攻目標城的我方出發城（相鄰＋經我方城池可達），守軍多的排前面，主城優先被看到。 */
-export function reachableAttackOrigins(nodes: MapNode[], targetId: string, faction: FactionId): ReachableAttackOrigin[] {
+export function reachableAttackOrigins(nodes: MapNode[], targetId: string, faction: FactionId, passThroughFactions: FactionId[] = []): ReachableAttackOrigin[] {
   return nodes
     .filter((n) => n.owner === faction)
     .flatMap((origin) => {
-      const path = findAttackPath(nodes, origin.id, targetId, faction);
+      const path = findAttackPath(nodes, origin.id, targetId, faction, passThroughFactions);
       if (!path) return [];
       const garrisonTotal = Object.values(origin.garrisonTroops).reduce((s, c) => s + Math.max(0, c), 0);
       return [{ origin, path, garrisonTotal }];
@@ -135,11 +136,11 @@ export function reachableAttackOrigins(nodes: MapNode[], targetId: string, facti
 export interface ReachableAttackTarget { target: MapNode; path: string[] }
 
 /** 從出發城經我方城池能進攻的敵城（不含相鄰的，相鄰已有按鈕時可濾掉）。 */
-export function reachableAttackTargets(nodes: MapNode[], originId: string, faction: FactionId): ReachableAttackTarget[] {
+export function reachableAttackTargets(nodes: MapNode[], originId: string, faction: FactionId, passThroughFactions: FactionId[] = []): ReachableAttackTarget[] {
   return nodes
     .filter((n) => n.owner !== faction)
     .flatMap((target) => {
-      const path = findAttackPath(nodes, originId, target.id, faction);
+      const path = findAttackPath(nodes, originId, target.id, faction, passThroughFactions);
       return path ? [{ target, path }] : [];
     })
     .sort((a, b) => a.path.length - b.path.length || a.target.name.localeCompare(b.target.name));

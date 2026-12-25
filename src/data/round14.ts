@@ -23,6 +23,10 @@ export const FORTIFICATIONS: FortDef[] = [
   { kind: 'drum', name: '鼓樂台', hp: 2000, staminaCost: 10, range: 2, desc: '回合結束周圍2格友軍士氣+5、氣力+5', icon: '鼓' },
   { kind: 'earthwork', name: '土壘', hp: 5000, staminaCost: 10, range: 0, desc: '站在土壘上減傷 40%，耐久高', icon: '壘' },
   { kind: 'fireball', name: '埋火球', hp: 1000, staminaCost: 10, range: 1, desc: '敵軍靠近/踩上時引爆範圍傷害並點燃火焰地形', icon: '火' },
+  { kind: 'ladder', name: '雲梯', hp: 2000, staminaCost: 12, range: 1, desc: '回合結束攀城：城牆 -2500、城門 -1000（攻城限定效果）', icon: '梯' },
+  { kind: 'tunnel', name: '地道', hp: 1800, staminaCost: 14, range: 1, desc: '回合結束挖地道：城門 -3000（攻城限定效果）', icon: '道' },
+  { kind: 'trench', name: '壕溝', hp: 4000, staminaCost: 10, range: 0, desc: '站在壕溝上減傷 35%', icon: '溝' },
+  { kind: 'fireCamp', name: '火燒營', hp: 1500, staminaCost: 12, range: 1, desc: '回合結束點燃相鄰敵軍（灼燒＋傷害）並留下火焰格', icon: '營' },
 ];
 export const FORT_MAP: Record<string, FortDef> = Object.fromEntries(FORTIFICATIONS.map((f) => [f.kind, f]));
 

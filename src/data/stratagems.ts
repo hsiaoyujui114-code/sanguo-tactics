@@ -490,7 +490,7 @@ export const STRATAGEMS: StratagemDefinition[] = [
     range: 3,
     cooldown: 3,
     scope: 'battle',
-    effectDesc: '假裝敗退誘敵深入：目標被引向我方 2 格、防禦 -25% 2 回合（演義：詐敗誘敵、長坂坡誘敵）',
+    effectDesc: '假裝敗退誘敵深入：目標被引向我方最多 2 格（已貼身或被單位／城牆擋住時拉不動，日誌會寫原因）、防禦 -25% 2 回合（演義：詐敗誘敵、長坂坡誘敵）',
     signatureGenerals: ['zhaoyun', 'zhangliao'],
     signatureDesc: '趙雲／張遼：目標額外混亂 1 回合',
   },

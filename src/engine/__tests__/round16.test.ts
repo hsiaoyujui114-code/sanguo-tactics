@@ -144,6 +144,6 @@ describe('第十六輪', () => {
     expect(story).toContain('點對話框推進劇情');
     expect(story).toContain('紅地毯');
     expect(standee).toContain('不是可旋轉的真 3D 模型');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v9');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v13');
   });
 });

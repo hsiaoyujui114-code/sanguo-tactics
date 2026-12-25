@@ -30,8 +30,9 @@ import {
   startBattleDuel,
   switchUnitFormation,
   executeTactic, previewTactic, tacticForUnit, forcedMarch, switchUnitType,
-  buildFortification, repairFortification, deployFireShip, detonateFireShip, previewDamage, useBattleItem, restBattleUnit,
+  buildFortification, fortificationBuildError, repairFortification, deployFireShip, detonateFireShip, previewDamage, useBattleItem, restBattleUnit,
 } from '../engine/battleEngine';
+import { fortificationPlacementRule } from '../utils/round17';
 import {
   calculateStratagemChance,
   getEffectiveStats,
@@ -45,6 +46,8 @@ import { playSound } from '../utils/sound';
 import { SIEGE_ENGINES, SHIP_TYPES } from '../data/round11';
 import { siegeEngineDamage, fireShipDamage, navalWindModifier } from '../utils/round11';
 import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
+import { battleConditionMods, loadProfile, QUICK_CHAT_PHRASES, quoteFor, saveProfile, vibrateDevice } from '../utils/round19';
+import { sendRoomChat } from '../utils/firebaseOnline';
 
 interface BattleBoardProps {
   battle: BattleState;
@@ -139,7 +142,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
 }) => {
   // 第八輪：玩家方——攻方由 AI 操作時玩家是守方，反之玩家是攻方。
   // 所有選取／下令都必須同時符合「玩家方＋行動方」，敵軍不可選、不可下令。
-  const playerSide: 'attacker' | 'defender' = battle.twoPlayerLocal ? battle.activeSide : battle.isAutoAttacker ? 'defender' : 'attacker'; // 第十四輪雙人同機：行動方就是操作方（1P攻/2P守）
+  const playerSide: 'attacker' | 'defender' = battle.quickPlay ? battle.quickPlay.playerSide : battle.twoPlayerLocal ? battle.activeSide : battle.isAutoAttacker ? 'defender' : 'attacker'; // 第十八輪快速遊玩固定我方（連線客人是守方）；第十四輪雙人同機行動方就是操作方
   const isPlayerTurn = battle.activeSide === playerSide;
   const pickPlayerUnit = (b: BattleState) =>
     b.units.find((u) => u.id === b.selectedUnitId && u.side === playerSide && u.troops > 0)?.id ||
@@ -162,7 +165,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   const [focusUnitId, setFocusUnitId] = useState<string | null>(null);
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings()); // 第十一輪戰鬥速度/跳過動畫/自動
   const lastLog = battle.logs[battle.logs.length - 1] ?? '';
-  const fxClass = uiSettings.skipAnimations ? '' : /全體攻擊|部分攻擊|合擊/.test(lastLog) ? 'fx-combined' : /城門.*破|城牆.*破|攻破/.test(lastLog) ? 'fx-breach' : /計謀|火攻|水攻|伏兵/.test(lastLog) ? 'fx-stratagem' : '';
+  const fxClass = uiSettings.skipAnimations ? '' : /全體攻擊|部分攻擊|合擊/.test(lastLog) ? 'fx-combined' : /城門.*破|城牆.*破|攻破|地道|雲梯/.test(lastLog) ? 'fx-breach' : /火攻|火燒營|火焰|引爆/.test(lastLog) ? 'fx-fire' : /落石|投石|巨石/.test(lastLog) ? 'fx-rock' : /箭雨|亂射|齊射|萬箭/.test(lastLog) ? 'fx-arrows' : /計謀|水攻|伏兵/.test(lastLog) ? 'fx-stratagem' : '';
+  const fxIcon = fxClass === 'fx-fire' ? '🔥' : fxClass === 'fx-rock' ? '🪨' : fxClass === 'fx-arrows' ? '🏹' : fxClass === 'fx-breach' ? '💥' : '';
   const siegeEngine = SIEGE_ENGINES.find((e) => e.id === battle.siegeEngineId);
   const shipType = SHIP_TYPES.find((s) => s.id === battle.shipTypeId);
   const fireSiegeEngine = () => {
@@ -191,6 +195,11 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
     setPartialPickIds([]);
   }, [battle.id]);
 
+  // 第十九輪震動：我方部隊受損戰報出現時震一下（可在中心關閉）
+  useEffect(() => {
+    if (/損失|造成 .* 傷/.test(lastLog) && loadProfile().vibration) vibrateDevice(45);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastLog]);
   const selectedUnit = useMemo(
     () => battle.units.find((u) => u.id === selectedId && u.side === playerSide && u.troops > 0) || null,
     [battle.units, selectedId]
@@ -235,10 +244,20 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
       setTacticTargeting(false); return;
     }
     if (fortKind && selectedUnit) {
-      const next = buildFortification(battle, selectedUnit.id, fortKind, x, y);
-      if (next !== battle) { playSound('click'); onUpdateBattle(next); setHint(null); }
-      else setHint('工事要建在自己腳下或相鄰空格（陣/土壘可建腳下），不能建牆上或已有工事處。');
-      setFortKind(null); return;
+      // 第十七輪：失敗給具體原因並保留工事選取，玩家可直接重點一格，
+      // 不再取消選取又沒提示（移動後選單未取消時建工事失敗無提示的修復）。
+      const error = fortificationBuildError(battle, selectedUnit.id, fortKind, x, y);
+      if (error) {
+        playSound('error');
+        setHint(`建【${FORT_MAP[fortKind].name}】失敗：${error} 工事還選著，請再點一格，或按建工事按鈕取消。`);
+        return;
+      }
+      playSound('click');
+      onUpdateBattle(buildFortification(battle, selectedUnit.id, fortKind, x, y));
+      setHint(null);
+      setFortKind(null);
+      setMoveMenuUnitId(null);
+      return;
     }
     if (fireShipTargeting && selectedUnit) {
       const next = deployFireShip(battle, selectedUnit.id, x, y);
@@ -446,9 +465,9 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             </h2>
             <div className="battle-meta">
               <span>第 {battle.turn} 回合</span>
-              <span>行動方：{battle.activeSide === 'attacker' ? '攻方' : '守方'}{battle.twoPlayerLocal ? (battle.activeSide === 'attacker' ? '（1P 操作）' : '（2P 操作）') : ''}</span><span>TP 本場賺取：攻 {battle.tpEarned?.attacker || 0}／守 {battle.tpEarned?.defender || 0}</span>{battle.hasPort && <span>⚓ 港口：糧道暢通回兵回氣</span>}
+              <span>行動方：{battle.activeSide === 'attacker' ? '攻方' : '守方'}{battle.quickPlay ? (isPlayerTurn ? '（輪到你）' : battle.quickPlay.onlineRoomCode ? '（等對手下令）' : '（AI 回合）') : battle.twoPlayerLocal ? (battle.activeSide === 'attacker' ? '（1P 操作）' : '（2P 操作）') : ''}</span><span>TP 本場賺取：攻 {battle.tpEarned?.attacker || 0}／守 {battle.tpEarned?.defender || 0}</span>{battle.hasPort && <span>⚓ 港口：糧道暢通回兵回氣</span>}
               <span>
-                天氣：{WEATHER_INFO[battle.weather].name}（{WEATHER_INFO[battle.weather].desc}）
+                {battle.night ? '🌙 夜戰｜' : ''}天氣：{WEATHER_INFO[battle.weather].name}（{battleConditionMods(battle.weather, battle.night).desc}）
               </span>
               {battle.isSiege && (
                 <span>
@@ -470,6 +489,10 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
           <div className="battle-objective" role="note">
             🏆 {battleObjectiveText(battle).victory}｜{battleObjectiveText(battle).defeat}
           </div>
+          {selectedUnit && (
+            <div className="battle-quote">💬 {selectedUnit.generalName}：「{quoteFor(selectedUnit.generalId, selectedUnit.generalName, () => 0)}」</div>
+          )}
+          {fxIcon && !uiSettings.skipAnimations && <div className={`battle-fx-overlay ${fxClass}`} aria-hidden="true">{fxIcon}{fxIcon}{fxIcon}</div>}
           <div className="battle-header-actions">
             {onInstantSave && <button className="btn-secondary" onClick={onInstantSave} title="戰鬥中隨時存到存檔1，讀回同一戰場">💾 即時存檔</button>}
             {onInstantLoad && <button className="btn-secondary" onClick={onInstantLoad} title="讀取存檔1（戰場狀態一起讀回）">📂 即時讀檔</button>}
@@ -512,6 +535,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 <label><input type="checkbox" checked={uiSettings.skipAnimations} onChange={(e) => setUiSettings(applyUiSettings(saveUiSettings({ ...uiSettings, skipAnimations: e.target.checked })))} />跳過動畫</label>
                 <button
                   className="btn-secondary"
+                  disabled={Boolean(battle.quickPlay?.onlineRoomCode) || !isPlayerTurn}
+                  title={battle.quickPlay?.onlineRoomCode ? '連線對戰不能自動結算，請自己下令' : undefined}
                   onClick={() => onUpdateBattle(resolveFullAutoBattle(battle))}
                 >
                   {uiSettings.autoBattle === 'auto' ? '電腦幫我打（自動結算）' : '一鍵自動結算'}
@@ -528,7 +553,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             )}
             {battle.finished && (
               <button className="btn-primary" onClick={() => onFinishBattle(battle)}>
-                確認戰果並返回大地圖
+                {battle.quickPlay ? '確認戰果，結算送分回大廳' : '確認戰果並返回大地圖'}
               </button>
             )}
           </div>
@@ -557,7 +582,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 ? `｜繳獲 ${battle.summary!.goldLooted} 金`
                 : ''}
             </span>
-            <span className="hint-text">按「確認戰果並返回大地圖」後，城池歸屬、武將位置、戰報與戰績才會正式結算。</span>
+            <span className="hint-text">{battle.quickPlay ? '按確認後結算快速遊玩分數，送本機與全玩家排行榜（後台未設定會誠實顯示），回大廳。' : '按「確認戰果並返回大地圖」後，城池歸屬、武將位置、戰報與戰績才會正式結算。'}</span>
           </div>
         )}
 
@@ -857,7 +882,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       {matchupEnemy && pd ? `｜傷害預測：普攻打 ${matchupEnemy.generalName} 約 ${pd.damage} 傷（對方剩 ${pd.targetRemaining}${pd.willKill ? '，可擊破' : ''}），反擊約 ${pd.counter}；戰法約 ${tp?.estimatedDamage} 傷` : ''}
                     </div> ); })()}
                   <div className="btn-wrap">
-                    <button className="btn-danger" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || (selectedUnit.tacticCooldownTurns || 0) > 0} onClick={() => { setTacticTargeting(true); setHint('請點戰法目標（攻擊戰法點敵軍，糧草接濟點友軍）。'); }}>
+                    <button className="btn-danger" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || (selectedUnit.tacticCooldownTurns || 0) > 0} onClick={() => { setMoveMenuUnitId(null); setTacticTargeting(true); setHint('請點戰法目標（攻擊戰法點敵軍，糧草接濟點友軍）。'); }}>
                       戰法・{tacticForUnit(selectedUnit).name}{(selectedUnit.tacticCooldownTurns || 0) > 0 ? `（冷卻${selectedUnit.tacticCooldownTurns}）` : ''}
                     </button>
                     <button className="btn-secondary" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || selectedUnit.forcedMarchUsed || selectedUnit.stamina < 10} onClick={() => onUpdateBattle(forcedMarch(battle, selectedUnit.id))} title="移動+3格，扣氣力10">
@@ -869,7 +894,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       </button>
                     )}
                     {battle.isNaval && (
-                      <button className="btn-warning" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide} onClick={() => { setFireShipTargeting(true); setHint('請點相鄰水域空格投放火船。'); }}>投放火船</button>
+                      <button className="btn-warning" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide} onClick={() => { setMoveMenuUnitId(null); setFireShipTargeting(true); setHint('請點相鄰水域空格投放火船。'); }}>投放火船</button>
                     )}
                     {(battle.fireShips || []).filter((f) => f.side === playerSide).map((f) => (
                       <button key={f.id} className="btn-danger" onClick={() => { playSound('battle'); onUpdateBattle(detonateFireShip(battle, f.id)); }}>引爆火船（{f.x},{f.y}）</button>
@@ -877,15 +902,15 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   </div>
                   <div className="btn-wrap">
                     {FORTIFICATIONS.map((f) => (
-                      <button key={f.kind} className={`btn-mini ${fortKind === f.kind ? 'active' : ''}`} disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || selectedUnit.stamina < f.staminaCost} title={`${f.desc}｜耐久${f.hp} 耗氣力${f.staminaCost}，建在腳下/相鄰格，回合結束自動生效`} onClick={() => { setFortKind(f.kind); setHint(`請點要建【${f.name}】的格子（腳下或相鄰空格）。`); }}>
-                        建{f.name}
+                      <button key={f.kind} className={`btn-mini ${fortKind === f.kind ? 'active' : ''}`} disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || selectedUnit.stamina < f.staminaCost} title={`${f.desc}｜耐久${f.hp} 耗氣力${f.staminaCost}，${fortificationPlacementRule(f.kind)}，回合結束自動生效`} onClick={() => { setMoveMenuUnitId(null); if (fortKind === f.kind) { setFortKind(null); setHint(`已取消建【${f.name}】。`); } else { setFortKind(f.kind); setHint(`請點要建【${f.name}】的格子：${fortificationPlacementRule(f.kind)}。`); } }}>
+                        建{f.name}{fortKind === f.kind ? '（再按取消）' : ''}
                       </button>
                     ))}
                     {(battle.fortifications || []).filter((f) => f.hp > 0 && f.side === playerSide && Math.abs(f.x - selectedUnit.x) + Math.abs(f.y - selectedUnit.y) <= 1 && f.hp < f.maxHp).map((f) => (
                       <button key={f.id} className="btn-mini" disabled={selectedUnit.acted} onClick={() => onUpdateBattle(repairFortification(battle, selectedUnit.id, f.id))}>修繕{FORT_MAP[f.kind].name}（{f.hp}/{f.maxHp}）</button>
                     ))}
                   </div>
-                  <div className="hint-text">工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵軍移動靠近/出城迎擊/回合結束相鄰都會引爆並留下火焰格。戰法對照：步兵突破、騎兵突出、弓兵亂射、水軍（艨艟/樓船/錦帆水軍）熊手拉人、攻城投石、補給接濟。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
+                  <div className="hint-text">工事放置：陣／土壘可建在自己腳下或相鄰空格；箭樓／投石台／鼓樂台／埋火球只能建在相鄰空格，不能建腳下（斜角不算相鄰），建失敗會寫原因並保留選取可重點。工事回合結束自動齊射/鼓樂；陣減傷30%、土壘減傷40%、埋火球敵軍移動靠近/出城迎擊/回合結束相鄰都會引爆並留下火焰格。戰法對照：步兵突破、騎兵突出、弓兵亂射、水軍（艨艟/樓船/錦帆水軍）熊手拉人、攻城投石、補給接濟。狀態：混亂不能行動、負傷攻防下降、威風攻防上升。</div>
                 </div>
 
                 {/* Stratagems */}
@@ -1014,7 +1039,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 <div className="btn-wrap">
                   <button className="btn-danger" onClick={() => { setMoveMenuUnitId(null); setHint('攻擊：點射程內的敵軍（紅框）即可攻擊，或用戰法／全體／部分攻擊。'); }}>⚔ 攻擊</button>
                   <button className="btn-warning" onClick={() => { setMoveMenuUnitId(null); setHint('策略：用下方「計謀施放」選一計，再點目標。牽制專門降士氣。'); }}>🧠 策略</button>
-                  <button className="btn-secondary" onClick={() => setHint('道具：用下方「道具背包」選道具（回血／回氣力／解混亂）。')}>🎒 道具</button>
+                  <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); setHint('道具：用下方「道具背包」選道具（回血／回氣力／解混亂）。'); }}>🎒 道具</button>
+                  <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); setHint('建工事：用下方「建陣／建箭樓／建埋火球」等按鈕選工事，再點格子。陣／土壘可建腳下，其餘只能建相鄰空格。'); }}>🧱 工事</button>
                   <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); onUpdateBattle(restBattleUnit(battle, selectedUnit.id)); }}>💤 休息（體力+15 士氣+5）</button>
                   <button className="btn-mini" onClick={() => setMoveMenuUnitId(null)}>取消</button>
                 </div>
@@ -1063,6 +1089,20 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             </div>
 
             <div className="battle-log-box">
+              <div className="section-label">💬 快捷喊話{battle.quickPlay?.onlineRoomCode ? `（房間 ${battle.quickPlay.onlineRoomCode}，同步給對手）` : '（本地／同機）'}</div>
+              <div className="btn-wrap">
+                {QUICK_CHAT_PHRASES.map((phrase) => (
+                  <button key={phrase} className="btn-mini" onClick={() => {
+                    const profile = loadProfile();
+                    saveProfile({ ...profile, chatLog: [...profile.chatLog, { from: '我', text: phrase, at: Date.now() }].slice(-50) });
+                    onUpdateBattle({ ...battle, chatMessages: [...(battle.chatMessages || []), { from: '我', text: phrase, at: Date.now() }].slice(-30), logs: [...battle.logs, `【喊話】我：${phrase}`] });
+                    if (battle.quickPlay?.onlineRoomCode) void sendRoomChat(battle.quickPlay.onlineRoomCode, '我', phrase);
+                  }}>{phrase}</button>
+                ))}
+              </div>
+              {(battle.chatMessages || []).slice(-5).map((m, i) => (
+                <div key={i} className="hint-text">{m.from}：{m.text}</div>
+              ))}
               <div className="section-label">戰報紀錄</div>
               <div className="log-list">
                 {battle.logs
@@ -1203,7 +1243,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
         {battle.duel && (
           <div className="duel-overlay">
             <div className="duel-card battle-anim-duel">
-              <h3>武將單挑（第 {battle.duel.round} / 5 合）</h3><div className="hint-text">相剋：猛攻打斷必殺、必殺破防禦、防禦反猛攻、反擊剋猛攻。挨打/防禦反擊成功漲鬥志，贏者威風、敗者部隊大損負傷。</div>
+              <h3>武將單挑（第 {battle.duel.round} / 5 合）</h3><div className="battle-quote">💬 {battle.duel.attackerName}：「{quoteFor(battle.units.find((u) => u.id === battle.duel!.attackerUnitId)?.generalId || '', battle.duel.attackerName, () => 0)}」 vs {battle.duel.defenderName}：「{quoteFor(battle.units.find((u) => u.id === battle.duel!.defenderUnitId)?.generalId || '', battle.duel.defenderName, () => 0)}」</div><div className="hint-text">相剋：猛攻打斷必殺、必殺破防禦、防禦反猛攻、反擊剋猛攻。挨打/防禦反擊成功漲鬥志，贏者威風、敗者部隊大損負傷。</div>
               <div className="duel-bars">
                 <div>
                   <strong>{battle.duel.attackerName}</strong>（武 {battle.duel.attackerWu}）

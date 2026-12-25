@@ -5,6 +5,37 @@ export type GameMode = 'quick' | 'battle_royale';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 // 第十六輪我軍等級選擇
 export type ArmyLevelMode = 'original' | 'catch_up' | 'level99';
+// 第十八輪快速遊玩（不同機連線／AI 補位）
+export type QuickPlayTeamSize = 1 | 2;
+export type QuickBattleKind = 'siege' | 'field' | 'naval';
+export type QuickMapSize = 'small' | 'standard';
+export interface QuickLoadoutSlot {
+  generalId: string;
+  unitId: string;
+  weaponId?: string;
+  horseId?: string;
+  bookId?: string;
+}
+export interface QuickPlayConfig {
+  teamSize: QuickPlayTeamSize;
+  battleKind: QuickBattleKind;
+  mapSize: QuickMapSize;
+  maxTurns: number;
+  playerFaction: Exclude<FactionId, 'neutral'>;
+  enemyFaction: Exclude<FactionId, 'neutral'>;
+  loadout: QuickLoadoutSlot[];
+  items: Record<string, number>;
+  opponent: 'ai' | 'online';
+  playerName?: string;
+  roomCode?: string;
+  onlineUid?: string;
+  onlineSide?: 'attacker' | 'defender';
+  opponentName?: string;
+  /** 連線房主建立、Firestore 同步來的開局戰場（客人直接用同一份）。 */
+  initialBattle?: BattleState;
+  /** 連線房間各玩家配裝（房主開局組隊用）。 */
+  onlinePlayers?: { uid: string; name: string; side: 'attacker' | 'defender'; slot: number; faction: Exclude<FactionId, 'neutral'>; loadout: QuickLoadoutSlot[]; items: Record<string, number> }[];
+}
 // 第十一輪新增：黃巾之亂 huangjin／董卓討伐 dongzhuo／荊州爭奪 jingzhou／北伐後期 beifa
 export type ScenarioId =
   | 'guandu'
@@ -100,6 +131,7 @@ export interface General {
   priceTier?: 'common' | 'elite' | 'legend'; // 聚賢閣定價 300/600/1200
   tasks: GeneralTasks;
   capturedBy?: FactionId | null;
+  growthMoveBonus?: number; // 第十九輪養成疾行技能移動加成
   customDeed?: string; // 第七輪自創武將事蹟
   customColor?: string; // 第七輪自創武將頭像配色
   cityId?: string | null; // 駐守城池（第五輪：武將同一時間只能在一個地方）
@@ -284,6 +316,7 @@ export interface BattleUnit {
   deputy?: { generalId: string; name: string; stats: GeneralStats }; // 第十四輪副將
   altUnitId?: string; // 第十四輪副兵裝
   extraMoveTiles?: number; // 第十四輪強行急行軍 +3
+  baseExtraMoveTiles?: number; // 第十九輪養成移動加成（每回合保留）
   forcedMarchUsed?: boolean;
   tacticCooldownTurns?: number; // 第十四輪兵種戰法冷卻
   unitSwitchedTurn?: number;
@@ -350,7 +383,10 @@ export interface BattleState {
   items?: Partial<Record<'attacker' | 'defender', Record<string, number>>>; // 第十六輪消耗道具背包（每方）
   techLevels?: Partial<Record<'attacker' | 'defender', Record<string, number>>>;
   twoPlayerLocal?: boolean;
+  quickPlay?: { teamSize: QuickPlayTeamSize; battleKind: QuickBattleKind; mapSize: QuickMapSize; maxTurns: number; playerSide: 'attacker' | 'defender'; onlineRoomCode?: string; onlineUid?: string };
   hasPort?: boolean;
+  night?: boolean; // 第十九輪夜戰（遠程-20%、伏兵+30%）
+  chatMessages?: { from: string; text: string; at: number }[]; // 第十九輪房間聊天（隨戰場快照同步）
   supplyCutSides?: Partial<Record<'attacker' | 'defender', boolean>>;
   duel: DuelState | null;
   finished: boolean;
@@ -368,7 +404,8 @@ export interface BattleState {
 
 export type DuelMove = 'heavy' | 'defend' | 'counter' | 'ultimate' | 'trick';
 
-export type FortificationKind = 'camp' | 'arrowTower' | 'catapult' | 'drum' | 'earthwork' | 'fireball';
+export type FortificationKind = 'camp' | 'arrowTower' | 'catapult' | 'drum' | 'earthwork' | 'fireball'
+  | 'ladder' | 'tunnel' | 'trench' | 'fireCamp'; // 第十九輪攻城工事：雲梯／地道／壕溝／火燒營
 export interface Fortification { id: string; kind: FortificationKind; side: 'attacker' | 'defender'; x: number; y: number; hp: number; maxHp: number; builtBy: string; }
 
 export interface DuelState {
@@ -491,4 +528,6 @@ export interface RoomConfig {
   twoPlayerLocal?: boolean; // 第十四輪雙人同機：2P 操作守方
   armyLevelMode?: ArmyLevelMode; // 第十六輪我軍等級選擇
   quickExperience?: boolean; // 第十六輪快速體驗跳關：開局直接進戰役戰場
+  quickPlay?: QuickPlayConfig; // 第十八輪快速遊玩 1對1/2對2
+  customBattleMap?: { name: string; size: 8 | 10; terrain: TerrainType[][]; weather: WeatherType; night: boolean }; // 第十九輪隨機/編輯地圖
 }

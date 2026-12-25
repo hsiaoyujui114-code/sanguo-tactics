@@ -9,8 +9,13 @@ import { createMapNodes } from '../data/maps';
 import { loadCustomGeneral, loadCustomMap, saveCustomGeneral, saveCustomMap } from '../utils/round7';
 import { cloudStatusText } from '../utils/cloudSave';
 import { SettingsPanel } from './SettingsPanel';
+import { QuickPlayModal } from './QuickPlayModal';
+import { Round19Panel } from './Round19Panel';
+import { loadProfile, type CustomBattleMap } from '../utils/round19';
+import { defaultQuickLoadout } from '../utils/round18';
 import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
-import { listLocalScores } from '../utils/leaderboard';
+import { listCloudScores, listLocalScores, type LeaderboardEntry } from '../utils/leaderboard';
+import { cfListRecords, cfRegisterPlayer } from '../utils/cloudflareLeaderboard';
 import { STORY_CHAPTERS } from '../data/round11';
 import { ARMY_LEVEL_MODES } from '../data/round16';
 import { getFactionSeeds } from '../data/generals';
@@ -100,6 +105,26 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [uiSettings, setUiSettings] = useState<UiSettings>(() => loadUiSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [cloudBoard, setCloudBoard] = useState<LeaderboardEntry[] | null>(null);
+  const [cloudBoardNote, setCloudBoardNote] = useState('');
+  const [cloudRecordsNote, setCloudRecordsNote] = useState('');
+  const openLeaderboard = () => {
+    setShowLeaderboard(true);
+    void cfRegisterPlayer().then((r) => {
+      if (r.ok && typeof r.playerCount === 'number') setCloudBoardNote(`目前共有 ${r.playerCount} 位玩家（同編號只算一次，Cloudflare）。`);
+    });
+    void listCloudScores(20).then((r) => {
+      setCloudBoard(r.ok ? r.entries ?? [] : null);
+      if (!r.ok) setCloudBoardNote(r.reason);
+    });
+    void cfListRecords(10).then((r) => {
+      setCloudRecordsNote(r.ok && r.summary
+        ? `我的雲端記錄：${r.summary.games} 場，${r.summary.wins} 勝 ${r.summary.losses} 敗 ${r.summary.draws} 平，最高 ${r.summary.bestScore} 分。`
+        : r.reason);
+    });
+  };
+  const [showQuickPlay, setShowQuickPlay] = useState(false); // 第十八輪快速遊玩
+  const [showRound19, setShowRound19] = useState(false); // 第十九輪中心
   const [showFutureNotice, setShowFutureNotice] = useState<'quests' | null>(null);
 
   const factionGenerals = useMemo(() => {
@@ -168,15 +193,19 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
     });
   };
 
-  // 第十六輪快速體驗跳關：選一場戰役直接開打，不用先經營大地圖
+  // 第十六輪快速體驗跳關：選一場戰役直接開打，不用先經營大地圖。
+  // 第十七輪修復：改以該戰役的建議勢力＋推薦 5 將出戰，目標城才打得到；
+  // 舊版用目前勢力（歡迎畫面預設蜀漢）點官渡之戰，官渡不可達就默默改打長安，
+  // 城名與劇本目標對不上。按鈕與提示都明寫以哪個勢力出戰。
   const handleQuickExperience = (sc: (typeof SCENARIOS)[number]) => {
+    const faction = sc.suggestedFaction as Exclude<FactionId, 'neutral'>;
     onStartGame({
       roomCode: roomCode.trim().toUpperCase() || generateRoomCode(),
       mode: 'quick',
       maxPlayers,
       fillWithAi,
-      playerFaction: playerFaction === 'nanman' ? 'shu' : playerFaction,
-      selectedGeneralIds: selectedGeneralIds.length > 0 ? selectedGeneralIds : RECOMMENDED_5[playerFaction === 'nanman' ? 'shu' : playerFaction],
+      playerFaction: faction,
+      selectedGeneralIds: RECOMMENDED_5[faction],
       fairLevel10,
       mapPreset: sc.mapPreset,
       quickVictory,
@@ -223,8 +252,14 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <button className="btn-ghost" onClick={() => setShowSettings(true)}>
             ⚙️ 設定（字體／速度）
           </button>
-          <button className="btn-ghost" onClick={() => setShowLeaderboard(true)}>
+          <button className="btn-ghost" onClick={openLeaderboard}>
             🏆 排行榜
+          </button>
+          <button className="btn-ghost" onClick={() => setShowQuickPlay(true)}>
+            ⚡ 快速遊玩（1對1／2對2連線）
+          </button>
+          <button className="btn-ghost" onClick={() => setShowRound19(true)}>
+            🌟 第十九輪中心（養成抽卡・每日・好友軍團）
           </button>
           <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
             📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
@@ -247,7 +282,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <div className="hero-emblem">
             <div className="hero-seal">戰棋</div>
             <h1 className="hero-title">三國戰棋</h1>
-            <p className="hero-tagline">
+            <p className="hero-tagline">稱號：{loadProfile().title}｜
               零劇情・純沙盤策略・92 位三國名將任選 5 大將（含南蠻 5 將，大亂鬥可選）・{STRATAGEMS.length} 種演義奇謀攻伐
             </p>
             <div className="hero-badges">
@@ -265,7 +300,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
               <div className="mode-card-tag">回合制・三足鼎立</div>
               <h2>快速遊戲模式</h2>
               <p>
-                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。本機單人對戰 2 AI；多人連線尚未開放。
+                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。本機單人對戰 2 AI；不同機連線對打請用上方「快速遊玩」。
               </p>
               <div className="mode-card-cta">進入選勢力與點將 →</div>
             </button>
@@ -284,6 +319,18 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
       {step === 'welcome' && (
         <div className="quick-exp-box">
+          <div className="section-heading">⚡ 快速遊玩（時間不多打這個：1對1／2對2・不同機連線・AI 補位）</div>
+          <div className="btn-wrap">
+            <button className="btn-primary" onClick={() => setShowQuickPlay(true)}>
+              ⚡ 快速遊玩：選戰場／武將／武器，一頁選完開打
+            </button>
+          </div>
+          <div className="hint-text">攻城／野戰／水戰、地圖大小、回合上限自己選；房間碼邀請朋友在另一台裝置加入，或快速配對，等太久 AI 補位先開打。玩家計數（同編號不重複）與全玩家排行榜走 Cloudflare 已上線；連線對戰後台尚未設定時可先打 AI，不會假裝連線成功。</div>
+        </div>
+      )}
+
+      {step === 'welcome' && (
+        <div className="quick-exp-box">
           <div className="section-heading">⚡ 快速體驗跳關（選一場直接開打，不用先經營）</div>
           <div className="form-group">
             <label>我軍等級選擇（敵軍不變）</label>
@@ -293,12 +340,12 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           </div>
           <div className="btn-wrap">
             {SCENARIOS.map((sc) => (
-              <button key={sc.id} className="btn-warning" onClick={() => handleQuickExperience(sc)} title={sc.desc}>
-                ⚡ 快速體驗：{sc.name}（{sc.year}）直接開打
+              <button key={sc.id} className="btn-warning" onClick={() => handleQuickExperience(sc)} title={`${sc.desc}｜目標：${sc.objective}`}>
+                ⚡ 快速體驗：{sc.name}（{sc.year}）以{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}出戰直接開打
               </button>
             ))}
           </div>
-          <div className="hint-text">用目前勢力與點將（歡迎畫面預設蜀漢推薦 5 將）一鍵派兵進攻戰役目標城，城裡留守 3 萬；想換勢力先進快速遊戲設定再按快速體驗。</div>
+          <div className="hint-text">每場以該戰役的建議勢力與推薦 5 將出戰（例：官渡之戰以曹魏打官渡渡口），一鍵派兵進攻戰役目標城，城裡留守 3 萬；目標城不可達時會明寫改打哪城，不會默默換城。</div>
         </div>
       )}
 
@@ -456,7 +503,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                   <>
                     <div className="form-group">
                       <label>對戰人數</label>
-                      <div className="hint-text">本機單人對戰 2 AI；多人連線尚未開放。</div>
+                      <div className="hint-text">本機單人對戰 2 AI；不同機連線對打請用上方「快速遊玩」。</div>
                     </div>
                     <div className="form-group">
                       <label>戰略版圖</label>
@@ -577,14 +624,15 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                 </div>
                 {mode === 'quick' && (
                   <div className="form-group">
-                    <label>⚡ 快速體驗跳關（8 場戰役直接開打）</label>
+                    <label>⚡ 快速體驗跳關（8 場戰役直接開打，以各戰役建議勢力出戰）</label>
                     <div className="btn-wrap">
                       {SCENARIOS.map((sc) => (
-                        <button key={sc.id} type="button" className="btn-warning btn-sm" disabled={selectedGeneralIds.length === 0} onClick={() => handleQuickExperience(sc)}>
-                          快速體驗：{sc.name}
+                        <button key={sc.id} type="button" className="btn-warning btn-sm" onClick={() => handleQuickExperience(sc)} title={`${sc.desc}｜目標：${sc.objective}`}>
+                          快速體驗：{sc.name}（{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}）
                         </button>
                       ))}
                     </div>
+                    <div className="hint-text">快速體驗固定用該戰役建議勢力與推薦 5 將（不用先點將），目標城才打得到；想用自己勢力打劇本，請用下方「歷史戰役」開局。</div>
                   </div>
                 )}
                 {mode === 'quick' && (
@@ -645,6 +693,28 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
         </div>
       )}
 
+      {showQuickPlay && <QuickPlayModal onClose={() => setShowQuickPlay(false)} onStartGame={onStartGame} />}
+      {showRound19 && (
+        <Round19Panel
+          onClose={() => setShowRound19(false)}
+          onStartCustomBattle={(map: CustomBattleMap) => {
+            setShowRound19(false);
+            const loadout = defaultQuickLoadout(RECOMMENDED_5.shu.slice(0, 3), 'field');
+            onStartGame({
+              roomCode: 'CUSTOM', mode: 'quick', maxPlayers: 2, fillWithAi: true,
+              playerFaction: 'shu', selectedGeneralIds: loadout.map((s) => s.generalId),
+              mapPreset: 'standard_3k', quickVictory: 'unify', difficulty: 'normal',
+              scenarioId: null, storyMode: false, twoPlayerLocal: false, armyLevelMode,
+              customBattleMap: { name: map.name, size: map.size, terrain: map.terrain, weather: map.weather, night: map.night },
+              quickPlay: {
+                teamSize: 1, battleKind: 'field', mapSize: map.size === 8 ? 'small' : 'standard',
+                maxTurns: 12, playerFaction: 'shu', enemyFaction: 'wei', loadout,
+                items: { herb: 2, wine: 1, clear: 1 }, opponent: 'ai',
+              },
+            });
+          }}
+        />
+      )}
       {showCustomEditor && (
         <CustomEditor
           nodes={createMapNodes(mapPreset, false, playerFaction).map((n) => ({ id: n.id, name: n.name, owner: n.owner }))}
@@ -666,13 +736,22 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       {showLeaderboard && (
         <div className="modal-overlay" onClick={() => setShowLeaderboard(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header"><h3>🏆 排行榜（本機）</h3><button className="btn-mini" onClick={() => setShowLeaderboard(false)}>關閉</button></div>
+            <div className="modal-header"><h3>🏆 全玩家排行榜（Cloudflare）</h3><button className="btn-mini" onClick={() => setShowLeaderboard(false)}>關閉</button></div>
+            {cloudBoardNote && <p className="hint-text">{cloudBoardNote}</p>}
+            {cloudRecordsNote && <p className="hint-text">{cloudRecordsNote}</p>}
+            {cloudBoard === null ? (
+              <p className="hint-text">正在讀全玩家排行榜…（連不上會顯示原因，不會假裝有成績）</p>
+            ) : cloudBoard.length === 0 ? (
+              <p className="hint-text">全玩家排行榜還沒有成績，打完一局結算就會自動送分上榜。</p>
+            ) : (
+              <ol>{cloudBoard.map((e, i) => (<li key={i}>{e.name}｜{e.mode ?? e.faction}｜{e.score} 分｜{e.cities} 城｜{e.turns} 回合</li>))}</ol>
+            )}
+            <h4>本機排行榜</h4>
             {listLocalScores().length === 0 ? (
-              <p className="hint-text">還沒有紀錄。打完一局（勝利或統一）就會記在這裡。雲端排行榜尚未設定（需先完成 Firebase 設定），目前只存本機。</p>
+              <p className="hint-text">還沒有本機紀錄。打完一局就會記在這裡。</p>
             ) : (
               <ol>{listLocalScores().map((e, i) => (<li key={i}>{e.name}｜{e.faction}｜{e.score} 分｜{e.cities} 城｜{e.turns} 回合</li>))}</ol>
             )}
-            <p className="hint-text">雲端排行榜尚未設定，目前只存本機；設定 Firebase 後可上傳（見 FIREBASE_SETUP.md）。</p>
           </div>
         </div>
       )}
