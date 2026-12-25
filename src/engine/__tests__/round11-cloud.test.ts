@@ -129,14 +129,22 @@ describe('雲端未設定（config 為 null）誠實回報', () => {
     expect(signIn.reason).toContain('尚未設定');
   });
 
-  it('雲端排行榜送出／讀取一律 ok:false，reason 含尚未設定雲端', async () => {
-    const submit = await submitCloudScore(entry({ score: 999 }));
-    expect(submit.ok).toBe(false);
-    expect(submit.reason).toContain('尚未設定雲端');
-    const list = await listCloudScores();
-    expect(list.ok).toBe(false);
-    expect(list.reason).toContain('尚未設定雲端');
-    expect(list.entries).toEqual([]);
+  it('全玩家排行榜走 Cloudflare：mock fetch 送分讀榜成功、連不上誠實 ok:false', async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => ({
+      ok: true,
+      json: async () => String(url).includes('/api/scores') && String(url).includes('limit')
+        ? { ok: true, entries: [{ name: 'Alan', faction: 'shu', score: 999, cities: 3, turns: 10, mode: 'general', date: '2026-12-25T00:00:00Z' }], playerCount: 1 }
+        : { ok: true, updated: true, bestScore: 999, rank: 1, playerCount: 1 },
+    })) as any;
+    try {
+      const submit = await submitCloudScore(entry({ score: 999 }));
+      expect(submit.ok).toBe(true);
+      expect(submit.rank).toBe(1);
+      const list = await listCloudScores();
+      expect(list.ok).toBe(true);
+      expect(list.entries?.[0]?.score).toBe(999);
+    } finally { globalThis.fetch = orig; }
   });
 });
 

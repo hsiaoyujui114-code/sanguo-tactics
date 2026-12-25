@@ -62,6 +62,12 @@ function errorText(err: unknown): string {
   if (code === 'auth/popup-blocked') {
     return '瀏覽器擋下了 Google 登入彈出視窗，請允許彈出視窗後再試。';
   }
+  if (code === 'auth/unauthorized-domain') {
+    return '這個網域還沒加入 Firebase 授權網域（Authentication → 設定 → 授權網域加入 hsiaoyujui114-code.github.io）。';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Firebase 還沒開啟這種登入方式（Authentication → 登入方式啟用 Google 與匿名）。';
+  }
   if (code === 'permission-denied') {
     return 'Firestore 拒絕存取（permission-denied），請確認 FIREBASE_SETUP.md 的安全規則已發布。';
   }
@@ -152,11 +158,17 @@ function waitForRestoredUser(ctx: FirebaseContext): Promise<any | null> {
  * 確保已用 Google 登入，回傳 Firestore db 與 uid。
  * 雲端排行榜（leaderboard.ts）共用這個 helper。未設定時誠實回 ok:false。
  */
-export async function ensureCloudSignedIn(): Promise<
+export async function ensureCloudSignedIn(options?: {
+  /** 連線／計數／排行榜可用匿名登入；雲端存檔預設仍要 Google（換裝置才找得回）。 */
+  allowAnonymous?: boolean;
+  preferGoogle?: boolean;
+}): Promise<
   CloudResult & {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     db?: any;
     uid?: string;
+    displayName?: string;
+    isAnonymous?: boolean;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     fs?: any;
   }
@@ -166,18 +178,33 @@ export async function ensureCloudSignedIn(): Promise<
   try {
     const ctx = await loadFirebase();
     let user = await waitForRestoredUser(ctx);
+    if (!user && options?.allowAnonymous && !options?.preferGoogle) {
+      const credential = await ctx.authMod.signInAnonymously(ctx.auth);
+      user = credential?.user ?? null;
+    }
     if (!user) {
       const provider = new ctx.authMod.GoogleAuthProvider();
       const credential = await ctx.authMod.signInWithPopup(ctx.auth, provider);
       user = credential?.user ?? null;
     }
     if (!user || typeof user.uid !== 'string' || !user.uid) {
-      return { ok: false, reason: 'Google 登入沒有完成，雲端存檔未執行。' };
+      return { ok: false, reason: '登入沒有完成，雲端功能未執行。' };
     }
-    return { ok: true, reason: '已登入 Google。', db: ctx.db, uid: user.uid, fs: ctx.fsMod };
+    return {
+      ok: true,
+      reason: user.isAnonymous ? '已匿名登入（同帳戶計數用）。' : '已登入 Google。',
+      db: ctx.db, uid: user.uid, fs: ctx.fsMod,
+      displayName: typeof user.displayName === 'string' ? user.displayName : undefined,
+      isAnonymous: Boolean(user.isAnonymous),
+    };
   } catch (err) {
     return { ok: false, reason: `雲端登入失敗：${errorText(err)}` };
   }
+}
+
+/** 連線／玩家計數／排行榜身分：已有 Google 登入就用它，沒有就匿名（uid 固定在這台瀏覽器）。 */
+export async function ensureOnlineIdentity(preferGoogle = false) {
+  return ensureCloudSignedIn({ allowAnonymous: true, preferGoogle });
 }
 
 /**

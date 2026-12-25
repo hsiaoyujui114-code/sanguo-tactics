@@ -120,6 +120,29 @@ let bgmGain: GainNode | null = null;
 let bgmOscs: OscillatorNode[] = [];
 
 // [頻率, 起始拍]，一拍 0.45 秒，共 32 拍一循環（約 14.4 秒）
+// 第十九輪：音樂換曲——大地圖慢板／戰鬥快板鼓點／勝利凱旋
+export type BgmScene = 'map' | 'battle' | 'victory';
+let bgmScene: BgmScene = 'map';
+export function getBgmScene(): BgmScene { return bgmScene; }
+export function setBgmScene(scene: BgmScene): void {
+  if (bgmScene === scene) return;
+  bgmScene = scene;
+  if (bgmEnabled && bgmTimer !== null) { stopBgm(); startBgm(); }
+}
+const BGM_MELODIES: Record<BgmScene, Array<[number, number, number]>> = {
+  map: [], // 下方 BGM_MELODY 即大地圖曲，schedule 時取用
+  battle: [
+    [220, 0, 1], [220, 1, 1], [261.63, 2, 1], [329.63, 3, 1], [392, 4, 2], [329.63, 6, 1], [261.63, 7, 1],
+    [220, 8, 1], [220, 9, 1], [246.94, 10, 1], [293.66, 11, 1], [349.23, 12, 2], [293.66, 14, 1], [246.94, 15, 1],
+    [196, 16, 1], [196, 17, 1], [220, 18, 1], [261.63, 19, 1], [329.63, 20, 2], [440, 22, 2],
+    [392, 24, 1], [329.63, 25, 1], [293.66, 26, 1], [246.94, 27, 1], [220, 28, 4],
+  ],
+  victory: [
+    [523.25, 0, 2], [659.25, 2, 2], [783.99, 4, 2], [1046.5, 6, 4],
+    [783.99, 10, 2], [1046.5, 12, 4], [880, 16, 2], [1046.5, 18, 2], [1318.5, 20, 4],
+    [1046.5, 24, 2], [783.99, 26, 2], [1046.5, 28, 4],
+  ],
+};
 const BGM_MELODY: Array<[number, number, number]> = [
   [293.66, 0, 2], [440, 2, 2], [493.88, 4, 1], [440, 5, 1], [369.99, 6, 2],
   [329.63, 8, 2], [369.99, 10, 2], [440, 12, 4],
@@ -190,7 +213,10 @@ function bgmNote(ac: AudioContext, dest: GainNode, freq: number, startBeat: numb
 }
 
 function scheduleBgmLoop(ac: AudioContext, dest: GainNode): void {
-  for (const [freq, at, beats] of BGM_MELODY) bgmNote(ac, dest, freq, at, beats, 'triangle', 0.5);
+  const melody = bgmScene === 'map' ? BGM_MELODY : BGM_MELODIES[bgmScene];
+  const wave: OscillatorType = bgmScene === 'battle' ? 'square' : 'triangle';
+  const vol = bgmScene === 'battle' ? 0.32 : 0.5;
+  for (const [freq, at, beats] of melody) bgmNote(ac, dest, freq, at, beats, wave, vol);
   for (const [freq, at, beats] of BGM_BASS) bgmNote(ac, dest, freq, at, beats, 'sine', 0.35);
 }
 

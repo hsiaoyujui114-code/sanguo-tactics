@@ -31,6 +31,7 @@ export interface SaveData {
   logs: string[];
   relations?: DiplomacyRelation[]; // 第七輪外交狀態（含建築在 nodes、名聲在 economies 一併保存）
   battle?: BattleState | null; // 第十六輪即時存檔：戰鬥中存讀，讀回同一戰場
+  selectedNodeId?: string | null; // 第十七輪：存檔當下大地圖選中城，讀檔還原（舊存檔沒有此欄位）
 }
 
 export interface SaveSlotInfo {
@@ -154,6 +155,7 @@ export function normalizeSave(data: SaveData): SaveData {
     logs: Array.isArray(data.logs) ? data.logs : [],
     relations: Array.isArray(data.relations) ? data.relations : [],
     battle: data.battle && Array.isArray(data.battle.units) ? data.battle : null,
+    selectedNodeId: typeof data.selectedNodeId === 'string' ? data.selectedNodeId : null,
   };
 }
 
@@ -197,6 +199,7 @@ export function buildSaveData(args: {
   logs: string[];
   relations?: DiplomacyRelation[]; // 第七輪外交狀態（含建築在 nodes、名聲在 economies 一併保存）
   battle?: BattleState | null; // 第十六輪即時存檔：戰鬥中存讀，讀回同一戰場
+  selectedNodeId?: string | null; // 第十七輪：存檔當下大地圖選中城
 }): SaveData {
   return { version: 1, savedAt: Date.now(), ...args };
 }

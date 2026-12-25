@@ -1,11 +1,11 @@
 // 第十一輪：排行榜（本機＋雲端介面）。
 //
 // 本機排行榜存在 localStorage（sanguo_leaderboard_v1），離線也能用。
-// 雲端排行榜走 cloudSave.ts 同一套 Firebase 接線，寫進 Firestore 的
-// leaderboard 集合；cloud-config 還是 null（等 Alan 設定）時誠實回
-// { ok:false, reason:'尚未設定雲端…' }，絕不假裝已上傳／已讀到雲端名次。
+// 全玩家排行榜走 Cloudflare Worker + D1（cloudflareLeaderboard.ts，已上線）；
+// 連不上時誠實回 ok:false，絕不假裝已上傳／已讀到名次。
 
-import { ensureCloudSignedIn, getCloudFirestore, isCloudConfigured } from './cloudSave';
+import { validateScoreSubmission } from './round18';
+import { cfListScores, cfSubmitScore } from './cloudflareLeaderboard';
 
 export interface LeaderboardEntry {
   name: string;
@@ -15,6 +15,7 @@ export interface LeaderboardEntry {
   turns: number;
   /** ISO 日期字串。 */
   date: string;
+  mode?: string;
 }
 
 const LEADERBOARD_KEY = 'sanguo_leaderboard_v1';
@@ -22,8 +23,7 @@ const LEADERBOARD_KEY = 'sanguo_leaderboard_v1';
 const MAX_STORED = 100;
 export const LEADERBOARD_TOP = 20;
 
-const CLOUD_NOT_CONFIGURED_REASON =
-  '尚未設定雲端排行榜，目前只有本機排行榜。請先照 FIREBASE_SETUP.md 完成 Firebase 設定。';
+
 
 // localStorage 不可用（無痕模式擋掉、Node 測試沒 stub…）時的記憶體後備，
 // 讓函式行為一致、不拋錯；重新整理後就會消失，這點不假裝。
@@ -55,6 +55,7 @@ export function sanitizeLeaderboardEntry(
     cities: cleanNumber(input?.cities),
     turns: cleanNumber(input?.turns),
     date,
+    mode: String(input?.mode ?? '').slice(0, 24) || undefined,
   };
 }
 
@@ -141,72 +142,45 @@ export function clearLocalScores(): void {
   }
 }
 
-// ---------- 雲端排行榜（Firebase，未設定時誠實回報） ----------
+// ---------- 全玩家排行榜（Cloudflare Worker + D1，已上線） ----------
 
 export interface CloudLeaderboardResult {
   ok: boolean;
   reason: string;
   entries?: LeaderboardEntry[];
+  playerCount?: number;
+  rank?: number;
 }
 
-/**
- * 把成績送上雲端排行榜（Firestore leaderboard 集合）。
- * 需要先 Google 登入（走 cloudSave 的 ensureCloudSignedIn）；
- * 文件帶 uid，安全規則只允許本人寫自己的成績（見 FIREBASE_SETUP.md）。
- */
+/** 把成績送上全玩家排行榜（Cloudflare）。每位玩家每種模式只留最高分。 */
 export async function submitCloudScore(
   entry: Partial<LeaderboardEntry>,
 ): Promise<CloudLeaderboardResult> {
-  if (!isCloudConfigured()) return { ok: false, reason: CLOUD_NOT_CONFIGURED_REASON };
   const clean = sanitizeLeaderboardEntry(entry);
-  const signed = await ensureCloudSignedIn();
-  if (!signed.ok || !signed.db || !signed.uid || !signed.fs) {
-    return { ok: false, reason: signed.reason };
-  }
-  try {
-    const fs = signed.fs;
-    await fs.addDoc(fs.collection(signed.db, 'leaderboard'), {
-      ...clean,
-      uid: signed.uid,
-      createdAt: fs.serverTimestamp(),
-    });
-    return { ok: true, reason: '已送上雲端排行榜。' };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `雲端排行榜上傳失敗：${message}` };
-  }
+  const check = validateScoreSubmission({ score: entry.score, turns: entry.turns, mode: entry.mode ?? 'general', name: entry.name });
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const res = await cfSubmitScore({ ...clean, mode: clean.mode || 'general' });
+  return { ok: res.ok, reason: res.reason, playerCount: res.playerCount, rank: res.rank };
 }
 
-/** 讀雲端排行榜前 limit 名（預設 20）。未設定時誠實回 ok:false＋空清單。 */
+/** 讀全玩家排行榜前 limit 名（Cloudflare，可指定模式）。 */
 export async function listCloudScores(
   limit: number = LEADERBOARD_TOP,
+  mode?: string,
 ): Promise<CloudLeaderboardResult> {
-  if (!isCloudConfigured()) {
-    return { ok: false, reason: CLOUD_NOT_CONFIGURED_REASON, entries: [] };
-  }
   const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : LEADERBOARD_TOP;
-  const cloud = await getCloudFirestore();
-  if (!cloud.ok || !cloud.db || !cloud.fs) {
-    return { ok: false, reason: cloud.reason, entries: [] };
-  }
-  try {
-    const fs = cloud.fs;
-    const q = fs.query(
-      fs.collection(cloud.db, 'leaderboard'),
-      fs.orderBy('score', 'desc'),
-      fs.limit(n),
-    );
-    const snap = await fs.getDocs(q);
-    const entries: LeaderboardEntry[] = [];
-    snap.forEach((docSnap: { data: () => unknown }) => {
-      const data = docSnap.data();
-      if (data && typeof data === 'object') {
-        entries.push(sanitizeLeaderboardEntry(data as Partial<LeaderboardEntry>));
-      }
-    });
-    return { ok: true, reason: '已讀取雲端排行榜。', entries: sortLeaderboard(entries).slice(0, n) };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `雲端排行榜讀取失敗：${message}`, entries: [] };
-  }
+  const res = await cfListScores(n, mode);
+  return {
+    ok: res.ok,
+    reason: res.reason,
+    entries: (res.entries || []).map((e: any) => sanitizeLeaderboardEntry(e)),
+    playerCount: res.playerCount,
+  };
+}
+
+/** 快速遊玩結算送分（Cloudflare，quick1v1/quick2v2 分開榜、只留最高分）。 */
+export async function submitQuickPlayScore(
+  entry: Partial<LeaderboardEntry> & { mode: string },
+): Promise<CloudLeaderboardResult> {
+  return submitCloudScore(entry);
 }

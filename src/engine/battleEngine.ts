@@ -3,6 +3,7 @@ import { STRATAGEM_MAP } from '../data/stratagems';
 import { FORMATIONS, TERRAIN_INFO, UNIT_MAP } from '../data/units';
 import { pickWeakestEnemy } from '../utils/ai';
 import { encirclementAfterReinforcement } from '../utils/round7';
+import { battleConditionMods } from '../utils/round19';
 import {
   BattleState,
   BattleUnit,
@@ -119,7 +120,8 @@ export function makeBattleUnit(
     cooldowns: {},
     deputy: m.deputy ? { generalId: m.deputy.id, name: m.deputy.name, stats: { ...m.deputy.stats } } : undefined,
     altUnitId: m.altUnitId,
-    extraMoveTiles: 0,
+    extraMoveTiles: m.general.growthMoveBonus || 0,
+    baseExtraMoveTiles: m.general.growthMoveBonus || 0,
     forcedMarchUsed: false,
     tacticCooldownTurns: 0,
     level: m.general.level,
@@ -148,9 +150,12 @@ export function createBattleState(params: {
   hasPort?: boolean;
   supplyCutSides?: BattleState['supplyCutSides'];
   items?: BattleState['items']; // 第十六輪道具背包
+  gridSizeOverride?: 8 | 10; // 第十八輪快速遊玩地圖大小
+  quickPlay?: BattleState['quickPlay'];
+  isNavalOverride?: boolean; // 第十八輪快速遊玩野戰不是水戰（節點借用 ferry 型別）
 }): BattleState {
   const isSiege = params.node.type === 'city' || params.node.type === 'pass';
-  const gridSize: 8 | 10 = isSiege ? 10 : 8;
+  const gridSize: 8 | 10 = params.gridSizeOverride ?? (isSiege ? 10 : 8);
   const terrain = generateBattleTerrain(gridSize, isSiege, params.node.battlefieldTheme);
   const elevation = generateBattleElevation(gridSize, terrain);
 
@@ -236,7 +241,7 @@ export function createBattleState(params: {
     lastAllOutAttackTurn: {}, // 第十輪全體攻擊冷卻紀錄
     lastPartialAttackTurn: {}, // 第十輪部分攻擊冷卻紀錄
     windDirection: params.weather === 'wind' ? 'east' : params.node.battlefieldTheme === 'river' ? 'west' : 'calm',
-    isNaval: params.node.battlefieldTheme === 'river' || params.node.type === 'ferry',
+    isNaval: params.isNavalOverride ?? (params.node.battlefieldTheme === 'river' || params.node.type === 'ferry'),
     encirclementSides,
     encirclementMult,
     surrenderedGeneralIds: [],
@@ -261,7 +266,7 @@ export function createBattleState(params: {
     isAutoAttacker: params.isAutoAttacker,
     originNodeId: params.originNodeId,
     logs: [
-      `【開戰】${params.node.name}（${isSiege ? '10×10 攻城戰' : '8×8 野戰'}）`,
+      `【開戰】${params.node.name}（${gridSize}×${gridSize} ${params.quickPlay?.battleKind === 'naval' ? '水戰' : isSiege ? '攻城戰' : '野戰'}${params.quickPlay ? `，快速遊玩 ${params.quickPlay.teamSize}對${params.quickPlay.teamSize}，${params.quickPlay.maxTurns} 回合上限` : ''}）`,
       ...(encirclementSides >= 2
         ? [
             `【圍攻】${encirclementSides} 面合圍！攻方傷害 ×${encirclementMult.toFixed(1)}，守軍士氣 -${5 * (encirclementSides - 1)}${encirclementSides >= 3 ? '，守軍無路可退' : ''}！`,
@@ -274,7 +279,8 @@ export function createBattleState(params: {
     tpEarned: { attacker: 0, defender: 0 },
     techLevels: params.techLevels || {},
     twoPlayerLocal: Boolean(params.twoPlayerLocal),
-    hasPort: Boolean(params.hasPort || params.node.type === 'ferry'),
+    quickPlay: params.quickPlay,
+    hasPort: Boolean(params.hasPort || (params.isNavalOverride === undefined && params.node.type === 'ferry')),
     supplyCutSides: params.supplyCutSides || {},
     items: params.items || {},
     duel: null,
@@ -428,8 +434,15 @@ const SELF_STRATAGEM_IDS = new Set([
 export function checkBattleFinished(state: BattleState): BattleState {
   const atkAlive = state.units.some((u) => u.side === 'attacker' && u.troops > 0);
   const defAlive = state.units.some((u) => u.side === 'defender' && u.troops > 0);
-  if (!atkAlive || !defAlive) {
-    const winner: 'attacker' | 'defender' | 'draw' = !atkAlive && !defAlive ? 'draw' : atkAlive ? 'attacker' : 'defender';
+  // 第十八輪快速遊玩短版：超過回合上限以剩餘兵力判定，不拖長局。
+  const quickTimeout = Boolean(state.quickPlay && state.turn > state.quickPlay.maxTurns && atkAlive && defAlive);
+  if (!atkAlive || !defAlive || quickTimeout) {
+    const atkRemain = state.units.filter((u) => u.side === 'attacker').reduce((sum, u) => sum + Math.max(0, u.troops), 0);
+    const defRemain = state.units.filter((u) => u.side === 'defender').reduce((sum, u) => sum + Math.max(0, u.troops), 0);
+    const winner: 'attacker' | 'defender' | 'draw' = quickTimeout
+      ? atkRemain === defRemain ? 'draw' : atkRemain > defRemain ? 'attacker' : 'defender'
+      : !atkAlive && !defAlive ? 'draw' : atkAlive ? 'attacker' : 'defender';
+    if (quickTimeout) state.logs.push(`【快速遊玩】已達 ${state.quickPlay!.maxTurns} 回合上限，以剩餘兵力判定：攻方 ${atkRemain}、守方 ${defRemain}。`);
     const attackerLosses = state.units
       .filter((u) => u.side === 'attacker')
       .reduce((s, u) => s + (u.maxTroops - Math.max(0, u.troops)), 0);
@@ -508,7 +521,7 @@ export function moveBattleUnit(
         enemy.status.hidden = false;
         const mult =
           enemy.generalId === 'xiahouyuan' || enemy.generalId === 'jiangwei' ? 1.6 : 1.3;
-        const fogBonus = state.weather === 'fog' ? 1.25 : 1.0;
+        const fogBonus = battleConditionMods(state.weather, state.night).ambushMult; // 第十九輪大霧/夜戰伏兵加成
         const base = calculatePhysicalDamage(state, enemy, unit).damage;
         const dmg = Math.round(base * mult * fogBonus);
         const dealt = applyTroopDamage(unit, dmg, state.logs);
@@ -1317,24 +1330,51 @@ export function castBattleStratagem(
     state.wallHp = Math.max(0, state.wallHp - wallDmg);
     state.logs.push(`【掘地道】${caster.generalName} 地道直通城下！城門 −${gateDmg}、城牆 −${wallDmg}${state.gateHp <= 0 ? '，城門已被炸開！' : ''}！`);
   } else if (stratagemId === 'feigned_retreat') {
-    // 詐敗誘敵：目標被引向我方 2 格、防禦 −25% 2 回合（趙雲／張遼：目標額外混亂 1 回合）
-    const dirX = Math.sign(caster.x - target.x);
-    const dirY = Math.sign(caster.y - target.y);
+    // 詐敗誘敵：目標被引向我方最多 2 格、防禦 −25% 2 回合（趙雲／張遼：目標額外混亂 1 回合）。
+    // 第十七輪修復：每步選能縮短與施法者距離的相鄰空格（斜向也拉得動）；
+    // 貼身或被擋拉不動時日誌明寫原因，不再只寫防禦 −25% 讓玩家以為沒生效。
+    const startX = target.x;
+    const startY = target.y;
+    let movedSteps = 0;
+    let blockReason = '';
     for (let step = 0; step < 2; step++) {
-      const nx = target.x + dirX;
-      const ny = target.y + dirY;
-      if (
-        nx < 0 || ny < 0 || nx >= state.gridSize || ny >= state.gridSize ||
-        state.terrain[ny][nx] === 'wall' ||
-        state.units.some((u) => u.troops > 0 && u.x === nx && u.y === ny)
-      ) break;
-      target.x = nx;
-      target.y = ny;
+      const distNow = manhattan(target.x, target.y, caster.x, caster.y);
+      if (distNow <= 1) {
+        blockReason = `已貼身（距離 1 格），再拉會撞上${caster.generalName}，拉不動`;
+        break;
+      }
+      const candidates = [
+        { x: target.x + Math.sign(caster.x - target.x), y: target.y },
+        { x: target.x, y: target.y + Math.sign(caster.y - target.y) },
+      ].filter((c, i, arr) => arr.findIndex((o) => o.x === c.x && o.y === c.y) === i);
+      const open = candidates.find((c) =>
+        c.x >= 0 && c.y >= 0 && c.x < state.gridSize && c.y < state.gridSize &&
+        state.terrain[c.y][c.x] !== 'wall' &&
+        manhattan(c.x, c.y, caster.x, caster.y) < distNow &&
+        !state.units.some((u) => u.troops > 0 && u.x === c.x && u.y === c.y));
+      if (!open) {
+        const blocker = candidates
+          .map((c) => state.units.find((u) => u.troops > 0 && u.x === c.x && u.y === c.y))
+          .find(Boolean);
+        const wallBlock = candidates.some((c) => c.x >= 0 && c.y >= 0 && c.x < state.gridSize && c.y < state.gridSize && state.terrain[c.y][c.x] === 'wall');
+        blockReason = blocker
+          ? `被${blocker.generalName}擋住去路`
+          : wallBlock
+            ? '被城牆擋住去路'
+            : '前方沒有可走的空格';
+        break;
+      }
+      target.x = open.x;
+      target.y = open.y;
+      movedSteps++;
     }
     target.status.defDebuffTurns = 2;
     target.status.defDebuffRatio = 0.25;
     if (['zhaoyun', 'zhangliao'].includes(caster.generalId)) target.status.confusedTurns = 1;
-    state.logs.push(`【詐敗誘敵】${caster.generalName} 假裝敗退，${target.generalName} 追入埋伏圈！防禦 −25% 2 回合！`);
+    const pullText = movedSteps > 0
+      ? `${target.generalName} 被引向我方 ${movedSteps} 格（(${startX},${startY})→(${target.x},${target.y})）${blockReason ? `，再拉${blockReason}` : ''}`
+      : `${target.generalName} ${blockReason || '拉不動'}，位置不變`;
+    state.logs.push(`【詐敗誘敵】${caster.generalName} 假裝敗退，${pullText}！防禦 −25% 2 回合！`);
   } else if (stratagemId === 'raid_supply') {
     // 劫糧道：目標體力 −30、士氣 −8（許攸／張郃：體力額外 −10）
     const extraStam = ['xuyou', 'zhanghe'].includes(caster.generalId) ? 10 : 0;
@@ -1692,7 +1732,7 @@ export function beginSideTurn(prev: BattleState): BattleState {
     u.moved = false;
     u.movedTiles = 0;
     u.acted = false;
-    u.extraMoveTiles = 0;
+    u.extraMoveTiles = u.baseExtraMoveTiles || 0; // 第十九輪養成移動加成保留
     u.forcedMarchUsed = false;
     if ((u.tacticCooldownTurns || 0) > 0) u.tacticCooldownTurns = (u.tacticCooldownTurns || 0) - 1;
     if ((u.status.woundedTurns || 0) > 0) { u.status.woundedTurns = (u.status.woundedTurns || 0) - 1; u.stamina = Math.max(0, u.stamina - 3); }
@@ -2834,15 +2874,41 @@ export function switchUnitType(prev: BattleState, unitId: string): BattleState {
   state.logs.push(`【兵裝切換】${unit.generalName} 切換兵裝為 ${UNIT_MAP[unit.unitId]?.name}（耗氣力 5，本回合限 1 次）。`);
   return state;
 }
-export function buildFortification(prev: BattleState, unitId: string, kind: FortificationKind, x: number, y: number): BattleState {
-  const state: BattleState = structuredClone(prev);
-  const unit = state.units.find((u) => u.id === unitId);
+/**
+ * 第十七輪：工事放置失敗原因（null = 可以建）。舊版失敗只回傳原狀態，
+ * 畫面給一句通用提示，玩家分不清是腳下不行、有人站還是距離太遠。
+ * 規則：陣／土壘可建腳下或相鄰空格；箭樓／投石台／鼓樂台／埋火球
+ * 只能建相鄰空格（不能建腳下或有人站的格子，斜角不算相鄰）。
+ */
+export function fortificationBuildError(prev: BattleState, unitId: string, kind: FortificationKind, x: number, y: number): string | null {
+  const unit = prev.units.find((u) => u.id === unitId);
   const def = FORT_MAP[kind];
-  if (!unit || !def || unit.acted || unit.troops <= 0 || unit.side !== state.activeSide || unit.stamina < def.staminaCost) return prev;
-  if (manhattan(unit.x, unit.y, x, y) > 1 || x < 0 || y < 0 || x >= state.gridSize || y >= state.gridSize) return prev;
-  if (state.terrain[y][x] === 'wall') return prev;
-  if ((state.fortifications || []).some((f) => f.hp > 0 && f.x === x && f.y === y)) return prev;
-  if (kind !== 'camp' && kind !== 'earthwork' && state.units.some((u) => u.troops > 0 && u.x === x && u.y === y)) return prev;
+  if (!unit || !def) return '找不到要建工事的部隊。';
+  if (unit.troops <= 0) return `${unit.generalName} 已被擊破，不能建工事。`;
+  if (unit.side !== prev.activeSide) return `現在是${prev.activeSide === 'attacker' ? '攻方' : '守方'}回合，${unit.generalName} 不能建工事。`;
+  if (unit.acted) return `${unit.generalName} 本回合行動已用完，不能再建工事，請按「結束本回合」。`;
+  if (unit.stamina < def.staminaCost) return `氣力不足：建【${def.name}】要 ${def.staminaCost} 氣力，${unit.generalName} 只剩 ${unit.stamina}。`;
+  if (x < 0 || y < 0 || x >= prev.gridSize || y >= prev.gridSize) return '那格在戰場外面，不能建工事。';
+  const dist = manhattan(unit.x, unit.y, x, y);
+  const canStandOn = kind === 'camp' || kind === 'earthwork' || kind === 'trench';
+  if (dist > 1) return `距離太遠：【${def.name}】${canStandOn ? '只能建在自己腳下或相鄰空格' : '只能建在相鄰空格'}（斜角不算相鄰），你點的格子距離 ${dist} 格。`;
+  if (prev.terrain[y][x] === 'wall') return '那格是城牆，不能建工事，請點城牆外的空格。';
+  const existing = (prev.fortifications || []).find((f) => f.hp > 0 && f.x === x && f.y === y);
+  if (existing) return `那格已經有【${FORT_MAP[existing.kind].name}】，不能重疊建工事。`;
+  const occupant = prev.units.find((u) => u.troops > 0 && u.x === x && u.y === y);
+  if (occupant && !canStandOn) {
+    return occupant.id === unit.id
+      ? `【${def.name}】不能建在自己腳下，只能建在相鄰空格；只有陣／土壘／壕溝可建腳下。`
+      : `那格站著${occupant.generalName}，【${def.name}】只能建在相鄰空格；只有陣／土壘／壕溝可建在有人站的格子。`;
+  }
+  return null;
+}
+
+export function buildFortification(prev: BattleState, unitId: string, kind: FortificationKind, x: number, y: number): BattleState {
+  if (fortificationBuildError(prev, unitId, kind, x, y)) return prev;
+  const state: BattleState = structuredClone(prev);
+  const unit = state.units.find((u) => u.id === unitId)!;
+  const def = FORT_MAP[kind];
   const fortTech = state.techLevels?.[unit.side]?.fortify || 0;
   const hp = Math.round(def.hp * (1 + 0.25 * fortTech));
   state.fortifications = [...(state.fortifications || []), { id: `fort_${Date.now()}_${x}_${y}`, kind, side: unit.side, x, y, hp, maxHp: hp, builtBy: unit.generalName }];
@@ -2913,6 +2979,32 @@ function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
           const d2 = applyTroopDamage(o, Math.round(dmg * 0.5), state.logs);
           state.logs.push(`【投石台】範圍波及 ${o.generalName}，造成 ${d2} 傷（兵力 ${ob}→${o.troops}）！`);
         }
+      }
+    } else if (fort.kind === 'ladder' && state.isSiege && side === 'attacker') {
+      // 第十九輪雲梯攀城
+      const wallDmg = Math.min(state.wallHp, Math.round(2500 * (1 + 0.25 * fortTech)));
+      const gateDmg = Math.min(state.gateHp, Math.round(1000 * (1 + 0.25 * fortTech)));
+      state.wallHp -= wallDmg; state.gateHp -= gateDmg;
+      state.logs.push(`【雲梯】士兵攀雲梯上城，城牆 -${wallDmg}（剩 ${state.wallHp}/${state.maxWallHp}）、城門 -${gateDmg}（剩 ${state.gateHp}/${state.maxGateHp}）！`);
+    } else if (fort.kind === 'tunnel' && state.isSiege && side === 'attacker') {
+      // 第十九輪地道挖門
+      const gateDmg = Math.min(state.gateHp, Math.round(3000 * (1 + 0.25 * fortTech)));
+      state.gateHp -= gateDmg;
+      state.logs.push(`【地道】地道挖到城門下，城門 -${gateDmg}（剩 ${state.gateHp}/${state.maxGateHp}）！`);
+      if (state.gateHp === 0) state.logs.push(`【破門】地道挖穿城門，攻方可直入城內！`);
+    } else if (fort.kind === 'fireCamp') {
+      // 第十九輪火燒營：點燃相鄰敵軍（雨天失效）
+      if (state.weather === 'rain') {
+        state.logs.push(`【火燒營】雨天點不著火，火燒營失效。`);
+      } else {
+        const fireMult = battleConditionMods(state.weather, state.night).fireMult;
+        for (const e of state.units.filter((u) => u.side !== side && u.troops > 0 && manhattan(u.x, u.y, fort.x, fort.y) <= 1)) {
+          const before = e.troops;
+          const dealt = applyTroopDamage(e, Math.round((e.troops * 0.08 + 300) * fireMult), state.logs);
+          e.status.burnTurns = Math.max(e.status.burnTurns, 2);
+          state.logs.push(`【火燒營】火焰吞沒 ${e.generalName} 營地，損失 ${dealt} 兵（兵力 ${before}→${e.troops}）並灼燒！`);
+        }
+        state.fireTiles = [...(state.fireTiles || []), { x: fort.x, y: fort.y, turns: 2, side }];
       }
     }
   }

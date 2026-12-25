@@ -5,6 +5,7 @@ import { HowToPlayModal } from './components/HowToPlayModal';
 import { StorySceneModal } from './components/StorySceneModal';
 import { buildCityDefenders, buildDispatchWithReserveAssignments, findAttackPath, reachableAttackOrigins, reachableAttackTargets, validateAttackAssignments, type AttackAssignment } from './utils/attackSetup';
 import { applyArmyLevelMode } from './utils/round16';
+import { planQuickExperience } from './utils/round17';
 import { STARTING_ITEMS, BATTLE_ITEM_MAP } from './data/round16';
 import { ensurePlayerStartingGarrison } from './utils/startingGarrison';
 import { DefensePresetModal } from './components/DefensePresetModal';
@@ -22,7 +23,9 @@ import { chooseAiMarch, chooseAiReinforce, encirclementSidesFor, garrisonTotal, 
 import { formatTroops, formatTroopsWithUnit } from './utils/format';
 import { findCityPath, generalMarchBlockReason, nearestOwnedCityId, settleTransfers, transferSeconds, transferTurns } from './utils/transfer';
 import { buildSaveData, deleteSave, listSaves, loadSave, saveGame, type SaveSlotInfo } from './utils/saveGame';
-import { isBgmEnabled, isBgmPlaying, isSoundEnabled, playSound, setBgmEnabled, setSoundEnabled, unlockAudioAndBgm } from './utils/sound';
+import { isBgmEnabled, isBgmPlaying, isSoundEnabled, playSound, setBgmEnabled, setBgmScene, setSoundEnabled, unlockAudioAndBgm } from './utils/sound';
+import { Round19Panel } from './components/Round19Panel';
+import { addGrowthExp, evaluateDiplomacy, internalAction, loadProfile, prisonerActionResult, recordBattleRecords, recordSeasonResult, saveProfile, skillBonuses, vibrateDevice, type CustomBattleMap, type DiplomacyAction, type InternalAction, type PrisonerAction } from './utils/round19';
 import { BUILDINGS, SCENARIOS } from './data/round7';
 import { allyHelpDecision, applyCustomMap, applyScenario, buildingCost, buildingEffects, canBuildBuilding, customGeneralToGeneral, difficultyParams, evaluateAchievements, loadAchievements, mergeAchievementProgress, loadCustomGeneral, loadCustomMap, loyaltyDrift, makeReplaySteps, marriageAllianceEffect, prisonerOutcome, recruitBlockReason, reputationAfterBetrayal, rollRound7Event, saveAchievements, shouldDefect, supplyStatus, tributeCost, type ReplayStep } from './utils/round7';
 import { cloudStatusText, downloadSaveFromCloud, uploadSaveToCloud } from './utils/cloudSave';
@@ -30,7 +33,10 @@ import { STORY_CHAPTERS, SIEGE_ENGINES, SEASON_NAMES } from './data/round11';
 import { TECHS, techCost } from './data/round14';
 import { applyStoryChoice, seasonForTurn, seasonEffects, hardAiBattleDecision } from './utils/round11';
 import { loadUiSettings, applyUiSettings } from './utils/uiSettings';
-import { addLocalScore } from './utils/leaderboard';
+import { addLocalScore, submitCloudScore, submitQuickPlayScore } from './utils/leaderboard';
+import { cfAddRecord } from './utils/cloudflareLeaderboard';
+import { createQuickPlayBattle, opponentPresence, quickPlayScore } from './utils/round18';
+import { heartbeatRoom, leaveOnlineRoom, publishRoomBattle, subscribeOnlineRoom } from './utils/firebaseOnline';
 import { shouldApplySeq } from './utils/multiplayer';
 import { listBattleReports, loadStats, recordBattleReport, recordBattleResult, recordGameResult, clearStats, type BattleReport, type CareerStats } from './utils/stats';
 import { EQUIPMENT_LIST, RANDOM_EVENT_TEMPLATES, WEATHER_INFO } from './data/equipment';
@@ -140,11 +146,16 @@ export function App() {
   const mpSeqRef = useRef(0); // 第十一輪連線狀態同步 seq 去重
   const [attackSetup, setAttackSetup] = useState<{ originId: string; targetId: string } | null>(null); // 第十輪進攻選擇
   const [pendingQuick, setPendingQuick] = useState(false); // 第十六輪快速體驗待開打
+  const [pendingQuickPlay, setPendingQuickPlay] = useState(false); // 第十八輪快速遊玩待開打
+  const onlineSeqRef = useRef(1); // 第十八輪連線同步 seq
+  const onlineNoticeRef = useRef('');
   const [mapFocus, setMapFocus] = useState<{ nodeId: string; nonce: number } | null>(null); // 第十六輪點武將捲地圖
   const launchAttackRef = useRef<((origin: MapNode, target: MapNode, assignments: AttackAssignment[], formation: FormationId, bypass: boolean) => void) | null>(null);
   const [saveLoadMode, setSaveLoadMode] = useState<'save' | 'load' | null>(null);
   const [saves, setSaves] = useState<SaveSlotInfo[]>([]);
   const [showStats, setShowStats] = useState<boolean>(false);
+  const [showRound19, setShowRound19] = useState<boolean>(false); // 第十九輪中心
+  const [borrowPath, setBorrowPath] = useState<{ faction: FactionId; untilTurn: number } | null>(null); // 第十九輪借道
   const [careerStats, setCareerStats] = useState<CareerStats>(() => loadStats());
   const [battleReports, setBattleReports] = useState<BattleReport[]>(() => listBattleReports());
   const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
@@ -461,6 +472,22 @@ export function App() {
     // 第十六輪我軍等級選擇（敵軍不變）
     const leveled = applyArmyLevelMode(finalGens, cfg.playerFaction, cfg.armyLevelMode);
     finalGens = leveled.generals;
+    // 第十九輪養成：技能樹＋養成等級加成開局帶進戰場（只加我方武將）
+    {
+      const profile19 = loadProfile();
+      finalGens = finalGens.map((g) => {
+        if (g.faction !== cfg.playerFaction) return g;
+        const b = skillBonuses(profile19.growth[g.id]);
+        if (!b.wu && !b.tong && !b.zhi && !b.move && !b.stamina) return g;
+        return {
+          ...g,
+          stats: { ...g.stats, wu: g.stats.wu + b.wu, tong: g.stats.tong + b.tong, zhi: g.stats.zhi + b.zhi },
+          maxStamina: g.maxStamina + b.stamina,
+          stamina: g.stamina + b.stamina,
+          growthMoveBonus: b.move,
+        };
+      });
+    }
     // 開局兵力保證（Alan 2026-12-15）：我方至少一座城守軍超過五萬（補到 9 萬，
     // 補的兵同兵種進總兵池）。劇本／自創地圖套用完才做，快速／戰役／劇情／大亂鬥都成立。
     const starting = ensurePlayerStartingGarrison(finalNodes, finalEcon, cfg.playerFaction);
@@ -512,6 +539,8 @@ export function App() {
     setNowMs(Date.now());
     setBattle(null);
     setPendingQuick(Boolean(cfg.quickExperience));
+    setPendingQuickPlay(Boolean(cfg.quickPlay));
+    onlineSeqRef.current = 1;
     setWinnerBanner(null);
     setLogs([
       `開局成功！房間代碼：${cfg.roomCode}｜模式：${
@@ -524,6 +553,7 @@ export function App() {
         ? [`【我軍等級】${cfg.armyLevelMode === 'level99' ? '全軍 99 級' : '追上最高'}：我軍全員 Lv.${leveled.targetLevel}，敵軍不變。`]
         : []),
       ...(cfg.quickExperience ? ['【快速體驗】直接進攻戰役目標城，不用先經營大地圖。'] : []),
+      ...(cfg.quickPlay ? [`【快速遊玩】${cfg.quickPlay.teamSize}對${cfg.quickPlay.teamSize} ${cfg.quickPlay.opponent === 'online' ? `連線房間 ${cfg.quickPlay.roomCode ?? ''}` : '打 AI'}，直接進戰場。`] : []),
     ]);
 
     if (cfg.storyMode) {
@@ -556,6 +586,7 @@ export function App() {
         logs,
         relations,
         battle,
+        selectedNodeId, // 第十七輪：記存檔當下選中城，讀檔還原不跑掉
       })
     );
     pushLog(ok ? `【存檔】已存到 ${slotId === 'autosave' ? '自動存檔' : slotId}。` : '【存檔】存檔失敗（瀏覽器儲存空間不足？）。');
@@ -574,7 +605,16 @@ export function App() {
     setNodes(data.nodes);
     setGenerals(data.generals);
     setEconomies(data.economies);
-    setSelectedNodeId(data.nodes.find((n) => n.owner === data.config.playerFaction)?.id || data.nodes[0]?.id || null);
+    // 第十七輪修復：選中城還原存檔當下那座（舊存檔沒記就保留讀檔前選中城，
+    // 再不行才退回我方第一座城）；舊版一律選地圖順序第一座我方城，
+    // 即時讀檔後選中城從成都跑到漢中。
+    const restoredSelectedId =
+      (data.selectedNodeId && data.nodes.some((n) => n.id === data.selectedNodeId) ? data.selectedNodeId : null) ||
+      (selectedNodeId && data.nodes.some((n) => n.id === selectedNodeId) ? selectedNodeId : null) ||
+      data.nodes.find((n) => n.owner === data.config.playerFaction)?.id ||
+      data.nodes[0]?.id ||
+      null;
+    setSelectedNodeId(restoredSelectedId);
     setMarchGenIds([data.generals.find((g) => g.owned && g.faction === data.config.playerFaction)?.id || ''].filter(Boolean));
     setTurn(data.turn);
     setWeather(data.weather);
@@ -594,7 +634,11 @@ export function App() {
     brSecRef.current = 0;
     gameRecordedRef.current = false;
     setSaveLoadMode(null);
-    pushLog(`【讀檔】已讀取 ${slotId === 'autosave' ? '自動存檔' : slotId}，繼續第 ${data.turn} 回合。`);
+    // 第十七輪：讀檔日誌明寫還原了什麼——選中城與政令點都是存檔當下的值，
+    // 不是讀檔後亂跳（政令點若存檔當下已花掉，讀回就是花掉後的數字）。
+    const restoredCityName = data.nodes.find((n) => n.id === restoredSelectedId)?.name;
+    const restoredEcon = data.economies[data.config.playerFaction];
+    pushLog(`【讀檔】已讀取 ${slotId === 'autosave' ? '自動存檔' : slotId}，繼續第 ${data.turn} 回合${data.battle ? '，戰場恢復到存檔當下' : ''}${restoredCityName ? `，大地圖選中${restoredCityName}` : ''}${restoredEcon ? `，政令點 ${restoredEcon.actionPoints}/${restoredEcon.maxActionPoints}（存檔當下值）` : ''}。`);
     playSound('coin');
     if (data.config.wsUrl) {
       connectWs(data.config.wsUrl, data.config.roomCode, data.config.playerFaction, data.config.maxPlayers);
@@ -640,7 +684,12 @@ export function App() {
         score: playerEcon?.score ?? playerEcon?.kills ?? 0,
       })
     );
-    addLocalScore({ name: FACTION_META[playerFaction].name, faction: playerFaction, score: (playerEcon?.score ?? 0) + (playerEcon?.kills ?? 0) + nodes.filter((n) => n.owner === playerFaction).length * 1000, cities: nodes.filter((n) => n.owner === playerFaction).length, turns: turn, date: new Date().toISOString() });
+    const generalScore = (playerEcon?.score ?? 0) + (playerEcon?.kills ?? 0) + nodes.filter((n) => n.owner === playerFaction).length * 1000;
+    const generalCities = nodes.filter((n) => n.owner === playerFaction).length;
+    addLocalScore({ name: FACTION_META[playerFaction].name, faction: playerFaction, score: generalScore, cities: generalCities, turns: turn, date: new Date().toISOString(), mode: 'general' });
+    void submitCloudScore({ name: FACTION_META[playerFaction].name, faction: playerFaction, score: generalScore, cities: generalCities, turns: turn, mode: 'general' })
+      .then((res) => pushLog(`【全玩家排行榜】${res.reason}`));
+    void cfAddRecord({ name: FACTION_META[playerFaction].name, mode: 'general', result: won ? 'win' : 'lose', score: Math.min(generalScore, 100000), turns: turn, detail: `${FACTION_META[playerFaction].name} ${generalCities}城` });
     playSound(won ? 'victory' : 'defeat');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [winnerBanner]);
@@ -725,26 +774,25 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, achievementsKey]);
 
-  // 第十六輪快速體驗：開局狀態就緒後一鍵派兵（留守3萬）直接進攻戰役目標城
+  // 第十六輪快速體驗：開局狀態就緒後一鍵派兵（留守3萬）直接進攻戰役目標城。
+  // 第十七輪修復：規劃走 planQuickExperience——優先戰役目標城，目標不可達
+  // 改打別城時日誌明寫改打哪城與原因，不再默默換城（官渡打成長安）。
   useEffect(() => {
     if (!pendingQuick || !config || battle || nodes.length === 0) return;
-    const targets = (config.scenarioTargetCityIds || [])
-      .map((id) => nodes.find((n) => n.id === id))
-      .filter((n): n is MapNode => Boolean(n) && n!.owner !== playerFaction);
-    const fallback = nodes.filter((n) => n.owner === playerFaction)
-      .flatMap((own) => reachableAttackTargets(nodes, own.id, playerFaction).map((r) => r.target))
-      .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i);
-    for (const target of [...targets, ...fallback]) {
-      const origins = reachableAttackOrigins(nodes, target.id, playerFaction);
-      for (const { origin } of origins) {
-        const originTotal = Object.values(origin.garrisonTroops).reduce((a, b) => a + b, 0);
-        const assignments = buildDispatchWithReserveAssignments({ origin, generals: ownedPlayerGenerals, nodes, troopPool: playerEcon?.troopPool || {}, reserveTroops: Math.min(30000, Math.floor(originTotal / 3)) });
-        if (assignments.length > 0 && launchAttackRef.current) {
-          setPendingQuick(false);
-          pushLog(`【快速體驗】從${origin.name}一鍵派兵進攻${target.name}，直接開打！`);
-          launchAttackRef.current(origin, target, assignments, 'yulin', false);
-          return;
-        }
+    const plan = planQuickExperience(nodes, config.scenarioTargetCityIds || [], playerFaction);
+    const candidates = plan
+      ? [plan, ...reachableAttackOrigins(nodes, plan.target.id, playerFaction)
+          .filter((r) => r.origin.id !== plan.origin.id)
+          .map((r) => ({ ...plan, origin: r.origin }))]
+      : [];
+    for (const { origin, target, notice } of candidates) {
+      const originTotal = Object.values(origin.garrisonTroops).reduce((a, b) => a + b, 0);
+      const assignments = buildDispatchWithReserveAssignments({ origin, generals: ownedPlayerGenerals, nodes, troopPool: playerEcon?.troopPool || {}, reserveTroops: Math.min(30000, Math.floor(originTotal / 3)) });
+      if (assignments.length > 0 && launchAttackRef.current) {
+        setPendingQuick(false);
+        pushLog(`【快速體驗】${notice}`);
+        launchAttackRef.current(origin, target, assignments, 'yulin', false);
+        return;
       }
     }
     setPendingQuick(false);
@@ -752,10 +800,82 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingQuick, config, nodes, battle]);
 
+  // 第十八輪快速遊玩：開局直接進短版戰場，不經營大地圖。
+  useEffect(() => {
+    if (!pendingQuickPlay || !config?.quickPlay || battle || generals.length === 0) return;
+    setPendingQuickPlay(false);
+    const cfg = config.quickPlay;
+    const initial = cfg.initialBattle
+      ? { ...cfg.initialBattle, quickPlay: cfg.initialBattle.quickPlay ? { ...cfg.initialBattle.quickPlay, playerSide: cfg.onlineSide ?? cfg.initialBattle.quickPlay.playerSide, onlineRoomCode: cfg.roomCode, onlineUid: cfg.onlineUid } : cfg.initialBattle.quickPlay }
+      : createQuickPlayBattle(cfg, generals);
+    onlineSeqRef.current = Math.max(1, onlineSeqRef.current);
+    // 第十九輪隨機／編輯地圖：套用地形、天氣、夜戰
+    if (config.customBattleMap && !cfg.initialBattle) {
+      const cm = config.customBattleMap;
+      initial.terrain = cm.terrain.map((row) => [...row]);
+      initial.gridSize = cm.size;
+      initial.weather = cm.weather;
+      initial.night = cm.night;
+      initial.targetNodeName = cm.name;
+      initial.logs.push(`【自訂地圖】${cm.name}（${cm.size}×${cm.size}${cm.night ? '・夜戰' : ''}）開打！`);
+    }
+    setBattle(initial);
+    pushLog(`【快速遊玩】${cfg.teamSize}對${cfg.teamSize} ${cfg.battleKind === 'siege' ? '攻城戰' : cfg.battleKind === 'naval' ? '水戰' : '野戰'}開打，${cfg.maxTurns} 回合上限${cfg.opponent === 'online' ? `，連線房間 ${cfg.roomCode ?? ''}，你是${(cfg.onlineSide ?? 'attacker') === 'attacker' ? '攻方' : '守方'}` : '，打 AI'}。`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingQuickPlay, config, generals, battle]);
+
+  // 第十八輪連線同步：訂閱房間，對手回合快照套用到本機戰場；心跳與離開提示。
+  useEffect(() => {
+    const qp = config?.quickPlay;
+    if (!qp || qp.opponent !== 'online' || !qp.roomCode || !qp.onlineUid) return;
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
+    void subscribeOnlineRoom(qp.roomCode, (room) => {
+      if (cancelled) return;
+      const presence = opponentPresence(
+        Object.values(room.players).map((pl) => ({ uid: pl.uid, name: pl.name, status: pl.status, lastSeenMs: pl.lastSeenMs })),
+        qp.onlineUid!, Date.now(),
+      );
+      const notice = presence.leftNames.length > 0
+        ? `【連線】${presence.leftNames.join('、')} 已離開房間。你可以繼續打完，或回大廳重開。`
+        : presence.staleNames.length > 0
+          ? `【連線】${presence.staleNames.join('、')} 超過 45 秒沒心跳，可能斷線；對方可用同帳戶房間碼重連。`
+          : '';
+      if (notice && notice !== onlineNoticeRef.current) {
+        onlineNoticeRef.current = notice;
+        pushLog(notice);
+      }
+      if (room.battle && room.seq > onlineSeqRef.current && room.lastActorUid !== qp.onlineUid) {
+        onlineSeqRef.current = room.seq;
+        const incoming = room.battle;
+        setBattle({
+          ...incoming,
+          quickPlay: incoming.quickPlay
+            ? { ...incoming.quickPlay, playerSide: qp.onlineSide ?? incoming.quickPlay.playerSide, onlineRoomCode: qp.roomCode, onlineUid: qp.onlineUid }
+            : incoming.quickPlay,
+        });
+        pushLog('【連線】對手回合已同步，輪到你下令。');
+      }
+    }, (reason) => pushLog(`【連線】${reason}`)).then((sub) => {
+      if (cancelled) sub.unsubscribe?.();
+      else unsub = sub.unsubscribe;
+    });
+    void heartbeatRoom(qp.roomCode);
+    const timer = window.setInterval(() => void heartbeatRoom(qp.roomCode!), 15000);
+    return () => { cancelled = true; unsub?.(); window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config?.quickPlay?.roomCode, config?.quickPlay?.onlineUid]);
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) || null,
     [nodes, selectedNodeId]
   );
+  // 第十九輪借道勢力（未到期才算）
+  const borrowFactions: FactionId[] = borrowPath && borrowPath.untilTurn >= turn ? [borrowPath.faction] : [];
+  // 第十九輪音樂換曲：戰鬥快板／勝利凱旋／大地圖慢板
+  useEffect(() => {
+    setBgmScene(winnerBanner ? 'victory' : battle ? 'battle' : 'map');
+  }, [battle, winnerBanner]);
 
   // Bounty target (faction with most territories in BR)
   const bountyFaction = useMemo<FactionId | null>(() => {
@@ -795,7 +915,41 @@ export function App() {
   const handleBattleUpdate = (next: BattleState) => {
     const prevSteps = (next.replaySteps as ReplayStep[] | undefined) || [];
     const steps = [...prevSteps, replaySnapshot(next, prevSteps.length)].slice(-300);
-    setBattle({ ...next, replaySteps: steps });
+    const withSteps = { ...next, replaySteps: steps };
+    setBattle(withSteps);
+    // 第十八輪連線：本機行動同步到 Firestore 房間（seq 遞增，舊快照不蓋新回合）。
+    const qp = config?.quickPlay;
+    if (qp?.opponent === 'online' && qp.roomCode && next.quickPlay) {
+      onlineSeqRef.current += 1;
+      const seq = onlineSeqRef.current;
+      void publishRoomBattle(qp.roomCode, withSteps, seq).then((res) => {
+        if (!res.ok) pushLog(`【連線】${res.reason}`);
+      });
+    }
+  };
+
+  // 第十八輪快速遊玩結算：不動大地圖，算分上本機＋全玩家排行榜，回大廳。
+  const finishQuickPlayBattle = (finalBattle: BattleState) => {
+    const qp = config?.quickPlay;
+    if (!qp) { applyBattleResult(finalBattle); return; }
+    const playerSide = finalBattle.quickPlay?.playerSide ?? qp.onlineSide ?? 'attacker';
+    const score = quickPlayScore(finalBattle, playerSide);
+    const won = finalBattle.winner === playerSide;
+    const mode = `quick${qp.teamSize}v${qp.teamSize}`;
+    addLocalScore({
+      name: qp.playerName || '玩家', faction: qp.playerFaction, score,
+      cities: 0, turns: finalBattle.turn, date: new Date().toISOString(), mode,
+    });
+    pushLog(`【快速遊玩結算】${won ? '勝利' : finalBattle.winner === 'draw' ? '平手' : '敗北'}，得分 ${score} 分（${qp.teamSize}對${qp.teamSize}，第 ${finalBattle.turn} 回合），已記本機排行榜。`);
+    void submitQuickPlayScore({
+      name: qp.playerName || '玩家', faction: qp.playerFaction, score,
+      cities: 0, turns: finalBattle.turn, date: new Date().toISOString(), mode,
+    }).then((res) => pushLog(`【全玩家排行榜】${res.reason}`));
+    void cfAddRecord({ name: qp.playerName || '玩家', mode, result: finalBattle.winner === 'draw' ? 'draw' : won ? 'win' : 'lose', score, turns: finalBattle.turn, detail: `${qp.teamSize}對${qp.teamSize}` });
+    recordRound19Battle(finalBattle, finalBattle.winner === 'draw' ? null : won, score);
+    if (qp.opponent === 'online' && qp.roomCode) void leaveOnlineRoom(qp.roomCode);
+    setBattle(null);
+    setConfig(null);
   };
 
   const triggerBattle = (
@@ -1215,6 +1369,7 @@ export function App() {
       const duelWins = Object.entries(finalBattle.duelWinsByGeneral || {}).filter(([gid]) => latestRef.current.generals.find((g) => g.id === gid)?.faction === playerFaction).reduce((a, [, v]) => a + v, 0);
       setDuelStreak((v) => (duelWins > 0 ? v + duelWins : 0));
       // 第八輪：戰績每場即時累計（舊版只在整局結束才記，打完攻城戰績全 0）
+      recordRound19Battle(finalBattle, isDraw ? null : playerWon);
       setCareerStats(
         recordBattleResult({
           won: playerWon,
@@ -1899,7 +2054,7 @@ export function App() {
   const totalTroops = validation.totalTroops;
   // 第十三輪：可從主城經我方城池出征（成都→劍閣→漢中→長安），
   // 中途不能穿敵城；距離照路線格數算糧耗與行軍時間。
-  const attackPath = findAttackPath(nodes, originNode.id, targetNode.id, playerFaction);
+  const attackPath = findAttackPath(nodes, originNode.id, targetNode.id, playerFaction, borrowFactions);
   if (!attackPath) {
   pushLog(`【進攻${targetNode.name}】從${originNode.name}沒有經我方城池的路線，先打下中間的據點才能進攻。`);
   return;
@@ -2773,8 +2928,115 @@ export function App() {
       pushLog(`【盟友救援】${FACTION_META[ally].name} 沒有派兵。${decision.reason}`);
     }
   };
+
+  // ===== 第十九輪：外交擴充／內政擴充／俘虜擴充 =====
+  const handleRound19Diplomacy = (action: DiplomacyAction, target: FactionId) => {
+    if (!target || target === playerFaction || target === 'neutral') return;
+    if (action === 'marriage' && playerEcon.gold < 300) { pushLog('【聯姻】聘禮不足，需要 300 金。'); playSound('error'); return; }
+    if (!consumeAp(1)) return;
+    const rel = relations.find((r) => (r.factionA === playerFaction && r.factionB === target) || (r.factionB === playerFaction && r.factionA === target));
+    const myCities = Math.max(1, nodes.filter((n) => n.owner === playerFaction).length);
+    const theirCities = Math.max(1, nodes.filter((n) => n.owner === target).length);
+    const decision = evaluateDiplomacy({
+      action, currentStatus: rel?.status ?? 'none', reputation,
+      powerRatio: myCities / theirCities,
+    });
+    const label = { ally: '結盟', truce: '停戰', borrow_path: '借道', marriage: '聯姻', threaten: '威脅' }[action];
+    pushLog(`【外交・${label}】向 ${FACTION_META[target].name}：${decision.reason}`);
+    if (decision.goldCost > 0 && decision.accepted) {
+      setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold - decision.goldCost } }));
+    }
+    if (decision.reputationDelta !== 0) {
+      setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: Math.max(0, Math.min(100, (prev[playerFaction].reputation ?? 70) + decision.reputationDelta)) } }));
+    }
+    if (decision.borrowPath && decision.accepted) {
+      setBorrowPath({ faction: target, untilTurn: turn + decision.turns });
+    }
+    if (decision.relationStatus && decision.relationStatus !== 'war') {
+      setRelations((prev) => [...prev.filter((r) => !((r.factionA === playerFaction && r.factionB === target) || (r.factionB === playerFaction && r.factionA === target))),
+        { factionA: playerFaction, factionB: target, status: decision.relationStatus as 'ally' | 'truce', untilTurn: turn + decision.turns, untilMs: Date.now() + decision.turns * 60000 }]);
+    }
+    if (action === 'marriage' && decision.accepted) {
+      setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction ? { ...g, loyalty: Math.min(100, g.loyalty + 5) } : g));
+    }
+    playSound(decision.accepted ? 'coin' : 'error');
+  };
+
+  const handleRound19Internal = (kind: InternalAction) => {
+    if (!selectedNode || selectedNode.owner !== playerFaction) { pushLog('【內政】先選一座我方城池再施政。'); return; }
+    const topZheng = Math.max(50, ...ownedPlayerGenerals.map((g) => g.stats.zheng));
+    const result = internalAction(kind, topZheng);
+    if (result.goldDelta < 0 && playerEcon.gold < -result.goldDelta) { pushLog(`【內政】金幣不足，需要 ${-result.goldDelta} 金。`); playSound('error'); return; }
+    if (!consumeAp(1)) return;
+    setEconomies((prev) => ({ ...prev, [playerFaction]: {
+      ...prev[playerFaction],
+      gold: prev[playerFaction].gold + result.goldDelta,
+      food: prev[playerFaction].food + result.foodDelta,
+    } }));
+    if (result.gateHeal > 0 || result.wallHeal > 0) {
+      setNodes((prev) => prev.map((n) => n.id === selectedNode.id ? {
+        ...n,
+        gateHp: Math.min(n.maxGateHp, n.gateHp + result.gateHeal),
+        wallHp: Math.min(n.maxWallHp, n.wallHp + result.wallHeal),
+      } : n));
+    }
+    if (result.loyaltyDelta !== 0) {
+      setGenerals((prev) => prev.map((g) => g.owned && g.faction === playerFaction
+        ? { ...g, loyalty: Math.max(0, Math.min(100, g.loyalty + result.loyaltyDelta)) } : g));
+    }
+    pushLog(`【內政】${selectedNode.name}：${result.desc}`);
+    playSound('coin');
+  };
+
+  const handleRound19Prisoner = (generalId: string, action: PrisonerAction) => {
+    const prisoner = generals.find((g) => g.id === generalId && g.capturedBy === playerFaction);
+    if (!prisoner) { pushLog('【俘虜】找不到這名俘虜。'); return; }
+    const mei = Math.max(50, ...ownedPlayerGenerals.map((g) => g.stats.mei));
+    const result = prisonerActionResult(action, { loyalty: prisoner.loyalty, mei });
+    pushLog(`【俘虜・${prisoner.name}】${result.desc}`);
+    if (result.goldDelta !== 0) {
+      setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], gold: prev[playerFaction].gold + result.goldDelta } }));
+    }
+    if (result.reputationDelta !== 0) {
+      setEconomies((prev) => ({ ...prev, [playerFaction]: { ...prev[playerFaction], reputation: Math.max(0, Math.min(100, (prev[playerFaction].reputation ?? 70) + result.reputationDelta)) } }));
+    }
+    setGenerals((prev) => prev.map((g) => {
+      if (g.id !== generalId) return g;
+      if (action === 'recruit' && result.success) return { ...g, capturedBy: null, owned: true, faction: playerFaction, loyalty: 80 };
+      if (action === 'release' || action === 'ransom') return { ...g, capturedBy: null };
+      return { ...g, loyalty: Math.max(0, Math.min(100, g.loyalty + result.loyaltyDelta)) };
+    }));
+    playSound(result.success ? 'coin' : 'error');
+  };
+
+  // 第十九輪戰後紀錄：養成經驗／每日任務／戰績／賽季／軍團／回放（本地）
+  const recordRound19Battle = (finalBattle: BattleState, playerWon: boolean | null, score = 0) => {
+    try {
+      let profile = loadProfile();
+      const playerSide = finalBattle.attackerFaction === playerFaction ? 'attacker'
+        : finalBattle.defenderFaction === playerFaction ? 'defender'
+        : finalBattle.quickPlay?.playerSide ?? 'attacker';
+      const myUnits = finalBattle.units.filter((u) => u.side === playerSide && !u.generalId.startsWith('militia_'));
+      for (const u of myUnits) profile = addGrowthExp(profile, u.generalId, playerWon ? 60 : 25);
+      const maxDamage = Math.max(finalBattle.summary?.attackerLosses || 0, finalBattle.summary?.defenderLosses || 0);
+      profile = recordBattleRecords(profile, { won: playerWon, generalIds: myUnits.map((u) => u.generalId), maxDamage });
+      if (finalBattle.quickPlay) profile = recordSeasonResult(profile, playerWon === true, score);
+      profile = {
+        ...profile,
+        replays: [{
+          id: `rpl_${Date.now()}`, title: `${finalBattle.targetNodeName}之戰`,
+          at: Date.now(), winner: playerWon === null ? '平手' : playerWon ? '勝利' : '敗北',
+          nodeName: finalBattle.targetNodeName, logLines: finalBattle.logs.slice(-30),
+          steps: finalBattle.replaySteps,
+        }, ...profile.replays].slice(0, 20),
+      };
+      saveProfile(profile);
+      if (profile.vibration) vibrateDevice(playerWon ? [60, 40, 90] : 80);
+    } catch { /* 紀錄失敗不影響遊戲 */ }
+  };
+
   const handleCloudUpload = async () => {
-    const data = buildSaveData({ config, nodes, generals, economies, turn, weather, marches, shopSlots, gachaPity, logs, relations, battle });
+    const data = buildSaveData({ config, nodes, generals, economies, turn, weather, marches, shopSlots, gachaPity, logs, relations, battle, selectedNodeId });
     const res = await uploadSaveToCloud('slot1', data);
     pushLog(`【雲端存檔】${res.reason}`);
     if (!res.ok) playSound('error');
@@ -2845,6 +3107,9 @@ export function App() {
           )}
           <button className="btn-gold-outline btn-sm" onClick={() => setShowQuestModal(true)}>
             📋 任務清單
+          </button>
+          <button className="btn-gold-outline btn-sm" onClick={() => setShowRound19(true)}>
+            🌟 第十九輪中心
           </button>
           {/* 第四輪：教學／存檔／讀檔／戰績／音效開關 */}
           <button className="btn-secondary btn-sm" onClick={() => { playSound('click'); setShowTutorial(true); }}>
@@ -3175,7 +3440,7 @@ export function App() {
                           })}
                         </div>
                         {(() => {
-                          const distant = reachableAttackTargets(nodes, selectedNode.id, playerFaction).filter((t) => t.path.length > 2);
+                          const distant = reachableAttackTargets(nodes, selectedNode.id, playerFaction, borrowFactions).filter((t) => t.path.length > 2);
                           if (distant.length === 0) return null;
                           return (
                             <div className="btn-wrap" style={{ marginTop: 8 }}>
@@ -3200,7 +3465,7 @@ export function App() {
                       <button className="btn-secondary btn-sm" onClick={() => handleDomestic('scout')}>
                         偵察敵城（耗 1 政令）
                       </button>
-                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).map(({ origin, path, garrisonTotal }) => (
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction, borrowFactions).map(({ origin, path, garrisonTotal }) => (
                         <button
                           key={origin.id}
                           className="btn-danger btn-sm"
@@ -3212,7 +3477,7 @@ export function App() {
                           我要進攻{selectedNode.name}（從{origin.name}出發・守軍{formatTroopsWithUnit(garrisonTotal)}{path.length > 2 ? `・經${path.slice(1, -1).map((id) => nodes.find((n) => n.id === id)?.name ?? id).join('、')}` : ''}）
                         </button>
                       ))}
-                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction).length === 0 && (
+                      {reachableAttackOrigins(nodes, selectedNode.id, playerFaction, borrowFactions).length === 0 && (
                         <span className="hint-text">
                           沒有經我方城池能到的路線，先打下中間的據點才能進攻{selectedNode.name}。
                         </span>
@@ -3617,7 +3882,7 @@ export function App() {
         <BattleBoard
           battle={battle}
           onUpdateBattle={handleBattleUpdate}
-          onFinishBattle={applyBattleResult}
+          onFinishBattle={config.quickPlay ? finishQuickPlayBattle : applyBattleResult}
           onInstantSave={() => doSave('slot1')}
           onInstantLoad={() => doLoadSave('slot1')}
         />
@@ -3736,6 +4001,36 @@ export function App() {
             setSaves(listSaves());
           }}
           onClose={() => setSaveLoadMode(null)}
+        />
+      )}
+      {showRound19 && (
+        <Round19Panel
+          onClose={() => setShowRound19(false)}
+          context={{
+            playerFaction, generals, prisoners,
+            gold: playerEcon.gold, food: playerEcon.food, reputation,
+            selectedNodeName: selectedNode?.name,
+            onDiplomacy: handleRound19Diplomacy,
+            onInternal: handleRound19Internal,
+            onPrisoner: handleRound19Prisoner,
+          }}
+          onStartCustomBattle={(map: CustomBattleMap) => {
+            setShowRound19(false);
+            handleStartGame({
+              roomCode: 'CUSTOM', mode: 'quick', maxPlayers: 2, fillWithAi: true,
+              playerFaction, selectedGeneralIds: ownedPlayerGenerals.slice(0, 3).map((g) => g.id),
+              mapPreset: 'standard_3k', quickVictory: 'unify', difficulty: 'normal',
+              scenarioId: null, storyMode: false, twoPlayerLocal: false, armyLevelMode: 'original',
+              customBattleMap: { name: map.name, size: map.size, terrain: map.terrain, weather: map.weather, night: map.night },
+              quickPlay: {
+                teamSize: 1, battleKind: 'field', mapSize: map.size === 8 ? 'small' : 'standard',
+                maxTurns: 12, playerFaction: playerFaction as Exclude<FactionId, 'neutral'>,
+                enemyFaction: (playerFaction === 'wei' ? 'shu' : 'wei') as Exclude<FactionId, 'neutral'>,
+                loadout: ownedPlayerGenerals.slice(0, 3).map((g) => ({ generalId: g.id, unitId: 't1_militia' })),
+                items: { herb: 2, wine: 1, clear: 1 }, opponent: 'ai',
+              },
+            });
+          }}
         />
       )}
       {showStats && (

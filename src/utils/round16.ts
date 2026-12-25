@@ -70,6 +70,12 @@ export function duelHints(units: BattleUnit[], side: 'attacker' | 'defender'): D
 
 /** 戰場一直顯示的勝利／敗北條件（依攻守與攻城／野戰）。 */
 export function battleObjectiveText(battle: BattleState): { victory: string; defeat: string } {
+  if (battle.quickPlay) {
+    return {
+      victory: `勝利條件：快速遊玩 ${battle.quickPlay.teamSize}對${battle.quickPlay.teamSize}，殲滅敵軍${battle.isSiege ? '或攻破城門城牆' : ''}；${battle.quickPlay.maxTurns} 回合內未分勝負以剩餘兵力判定`,
+      defeat: '敗北條件：我方部隊全滅，或回合上限時剩餘兵力較少',
+    };
+  }
   if (battle.isSiege) {
     return {
       victory: `勝利條件：殲滅守軍或攻破城門城牆，奪下${battle.targetNodeName}`,

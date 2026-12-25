@@ -1985,3 +1985,35 @@ html[data-skip-animations='true'] .battle-anim-allout {
 .story-dialogue-seal { width:54px; height:54px; display:grid; place-items:center; border-radius:12px; background:#991b1b; color:#fff; font-size:24px; font-weight:800; flex:0 0 auto; }
 .story-choices { margin-top:10px; }
 @media (max-width:640px){ .story-stage{height:260px} .minimap{width:124px} .map-standees{display:none} }
+
+/* 第十八輪快速遊玩 */
+.quick-play-card { max-height: 92vh; overflow-y: auto; }
+.quick-play-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 10px 0; }
+.quick-play-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.quick-loadout-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.quick-loadout-row select, .quick-play-grid select, .quick-play-grid input { min-height: 44px; }
+
+/* 第十九輪中心 */
+.round19-card { max-width: 920px; width: 96vw; max-height: 92vh; overflow-y: auto; }
+.round19-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.round19-tabs .btn-mini.active, .round19-row .btn-mini.active { background: #991b1b; color: #fff; }
+.round19-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.round19-notice { border: 1px solid #c9a25e; border-radius: 8px; padding: 6px 10px; background: rgba(201,162,94,.15); }
+.round19-collection { display: flex; flex-wrap: wrap; gap: 5px; max-height: 180px; overflow-y: auto; margin: 6px 0; }
+.round19-card-item { min-height: 36px; padding: 4px 8px; border-radius: 8px; border: 1px solid #c9a25e; background: rgba(23,18,12,.8); color: #f5ebd6; cursor: pointer; }
+.round19-card-item.locked { opacity: .45; }
+.round19-card-item.active { background: #991b1b; color: #fff; }
+.round19-skills { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.round19-mapgrid { display: grid; gap: 2px; max-width: 520px; margin: 8px 0; }
+.round19-cell { aspect-ratio: 1; min-height: 34px; border: 1px solid rgba(201,162,94,.5); border-radius: 4px; cursor: pointer; background: #3f6212; color: #fff; font-size: 15px; }
+.round19-cell.terrain-forest { background: #14532d; }
+.round19-cell.terrain-mountain { background: #57534e; }
+.round19-cell.terrain-water { background: #1d4ed8; }
+.round19-cell.terrain-wall { background: #78716c; }
+.round19-replay { border: 1px solid rgba(201,162,94,.5); border-radius: 8px; padding: 8px; margin: 6px 0; }
+.battle-quote { width: 100%; padding: 6px 10px; border-radius: 8px; background: rgba(153,27,27,.35); color: #fde68a; font-weight: 700; }
+.battle-fx-overlay { position: absolute; inset: 0; display: grid; place-items: center; font-size: 72px; pointer-events: none; z-index: 30; animation: fxPop .9s ease-out; text-shadow: 0 4px 18px rgba(0,0,0,.7); }
+@keyframes fxPop { 0% { opacity: 0; transform: scale(.6); } 30% { opacity: 1; transform: scale(1.15); } 100% { opacity: 0; transform: scale(1.3); } }
+.fx-fire { filter: drop-shadow(0 0 18px rgba(249,115,22,.9)); }
+.fx-arrows { filter: drop-shadow(0 0 12px rgba(253,224,71,.8)); }
+@media (prefers-reduced-motion: reduce) { .battle-fx-overlay { animation: none; } }

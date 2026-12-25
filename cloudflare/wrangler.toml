@@ -1,0 +1,9 @@
+name = "sanguo-tactics-leaderboard"
+main = "leaderboard-worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sanguo-tactics-leaderboard"
+database_id = "67562e30-1e49-471b-87fd-8f4c277526b4"

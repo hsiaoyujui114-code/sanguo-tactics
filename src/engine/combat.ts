@@ -4,6 +4,7 @@ import { EQUIPMENT_MAP, GENERAL_BONDS } from '../data/equipment';
 import { getFormationCounterMult } from '../data/formations';
 import { TERRAIN_INFO, UNIT_COUNTER_MATRIX, UNIT_MAP } from '../data/units';
 import { navalModifier } from '../utils/round7';
+import { battleConditionMods } from '../utils/round19';
 import {
   BattleState,
   BattleUnit,
@@ -251,7 +252,7 @@ export function getTileMoveCost(
 }
 
 export function getReachableTiles(state: BattleState, unit: BattleUnit): Set<string> {
-  const maxMove = getUnitMoveRange(unit);
+  const maxMove = Math.max(1, getUnitMoveRange(unit) + battleConditionMods(state.weather, state.night).moveDelta); // 第十九輪寒冬雪地移動-1
   const reachable = new Set<string>();
   if (maxMove <= 0 || unit.status.confusedTurns > 0 || unit.status.chainedTurns > 0) {
     return reachable;
@@ -487,6 +488,9 @@ export function calculatePhysicalDamage(
   const fortOnDef = (state.fortifications || []).find((f) => f.hp > 0 && f.side === defender.side && f.x === defender.x && f.y === defender.y);
   if (fortOnDef?.kind === 'camp') raw *= 0.7;
   if (fortOnDef?.kind === 'earthwork') raw *= 0.6;
+  if (fortOnDef?.kind === 'trench') raw *= 0.65; // 第十九輪壕溝減傷 35%
+  // 第十九輪夜戰／大霧遠程修正
+  if (dist > 1) raw *= battleConditionMods(state.weather, state.night).rangedMult;
   const cap = Math.max(Math.round(defender.troops * 0.35), Math.min(defender.troops, 600)); // 2400 兵上限 840，殘兵 ≤600 可被收尾
   return { damage: Math.max(1, Math.min(Math.round(raw), cap)), isCrit };
 }
