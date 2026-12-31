@@ -147,7 +147,13 @@ export function ensurePlayerStartingGarrison(
     for (const [unitId, add] of Object.entries(addedByUnit)) {
       if (add !== 0) troopPool[unitId] = (troopPool[unitId] || 0) + add;
     }
-    for (const [unitId, count] of Object.entries(nextGarrison)) {
+    // 總兵池至少涵蓋我方所有城守軍（不只主城），否則各城加總會比總兵池多、
+    // 畫面出現未駐城負數（同學實玩差 0.2 萬）。池本來較多的兵種保留預備兵。
+    const cityByUnit: Record<string, number> = {};
+    for (const n of nextNodes.filter((x) => x.owner === playerFaction)) {
+      for (const [unitId, count] of Object.entries(n.garrisonTroops)) cityByUnit[unitId] = (cityByUnit[unitId] || 0) + Math.max(0, count);
+    }
+    for (const [unitId, count] of Object.entries(cityByUnit)) {
       if ((troopPool[unitId] || 0) < count) troopPool[unitId] = count;
     }
     nextEconomies = {

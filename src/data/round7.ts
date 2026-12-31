@@ -44,7 +44,7 @@ export const SCENARIOS: ScenarioDef[] = [
     id: 'guandu',
     name: '官渡之戰',
     year: '建安五年（200年）',
-    desc: '袁紹擁兵十餘萬南下，曹操以少敵多，退守官渡與之相持。燒烏巢、斷袁軍糧道，就能以弱勝強。',
+    desc: '袁紹擁兵十餘萬南下，曹操以少敵多：本關官渡守軍約 7.2 萬，你一鍵派兵約 6 萬，兵力真的比敵軍少，要靠計謀、斷糧與操作以弱勝強。',
     objective: '奪下官渡渡口與鄴城，擊退袁紹（群雄）大軍。',
     mapPreset: 'standard_3k',
     suggestedFaction: 'wei',
@@ -55,7 +55,7 @@ export const SCENARIOS: ScenarioDef[] = [
       ye: 'qun',
       guandu: 'qun',
     },
-    garrisonScale: { guandu: 1.5, ye: 1.3, xuchang: 0.8 },
+    garrisonScale: { guandu: 6, ye: 2, xuchang: 0.8 },
     generalCity: {
       caocao: 'xuchang',
       guojia: 'xuchang',

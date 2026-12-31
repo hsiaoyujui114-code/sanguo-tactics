@@ -7,7 +7,7 @@ export const TROOP_SCALE = 10;
 /** 兵力顯示：一律以萬為單位，2萬、2.3萬、0.5萬（5,000 兵）。 */
 export function formatTroops(n: number): string {
   const v = n / 10000;
-  const s = v >= 10 ? String(Math.round(v)) : String(Math.round(v * 100) / 100);
+  const s = String(Math.round(v * 10) / 10); // 保留一位小數，總兵池明細才加得起來
   return `${s}萬`;
 }
 

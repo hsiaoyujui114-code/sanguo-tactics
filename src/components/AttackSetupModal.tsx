@@ -48,6 +48,7 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
   const [bypassPass, setBypassPass] = useState(false);
   const [siegeEngineId, setSiegeEngineId] = useState(''); // 第十一輪攻城器械（選填，建造費進攻時扣）
   const [shipTypeId, setShipTypeId] = useState(''); // 第十一輪船種（水戰選填）
+  const [dispatchNotice, setDispatchNotice] = useState('');
 
   const availableUnits = useMemo(
     () =>
@@ -145,16 +146,16 @@ export const AttackSetupModal: React.FC<AttackSetupModalProps> = ({
           <button
             className="btn-danger btn-sm"
             disabled={fullDispatchTotal === 0}
-            onClick={() => setAssignments(fullDispatch)}
+            onClick={() => { setAssignments(fullDispatch); setDispatchNotice(`已一鍵填好：派 ${fullDispatch.length} 位大將共 ${formatTroopsWithUnit(fullDispatchTotal)}，城裡留守 ${formatTroopsWithUnit(Math.max(0, originGarrisonTotal - fullDispatchTotal))}。這一步還沒開打，請再按下方「進攻${target.name}」。`); }}
             title="照兵種分配給駐城大將，城裡留 3 萬守城，不超過統兵上限與總兵池"
           >
-            ⚔ 一鍵派兵進攻（派 {formatTroopsWithUnit(fullDispatchTotal)}・留守 {formatTroopsWithUnit(Math.min(ATTACK_RESERVE_TROOPS, originGarrisonTotal))}）
+            ⚔ 一鍵填好兵力（派 {formatTroopsWithUnit(fullDispatchTotal)}・留守 {formatTroopsWithUnit(Math.min(ATTACK_RESERVE_TROOPS, originGarrisonTotal))}）
           </button>
           <span className="hint-text">
-            {origin.name}守軍 {formatTroopsWithUnit(originGarrisonTotal)}；
-            也可以自己勾大將慢慢選，派兵後城內剩多少守軍下面會顯示。
+{origin.name}守軍 {formatTroopsWithUnit(originGarrisonTotal)}；一鍵會盡量讓駐城大將都出征（最多 5 位，兵種不夠會拆同一兵種分給兩位），填好後還要再按下方「進攻{target.name}」才開打。也可以自己勾大將慢慢選。
           </span>
         </div>
+        {dispatchNotice && <div className="hint-text" role="status">✅ {dispatchNotice}</div>}
         <div className="attack-general-list">
           {generals.map((g) => {
             const blocked = attackGeneralBlockReason(g, origin, nodes);

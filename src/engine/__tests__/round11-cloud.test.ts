@@ -110,23 +110,23 @@ describe('本機排行榜', () => {
 });
 
 describe('雲端未設定（config 為 null）誠實回報', () => {
-  it('isCloudConfigured false，狀態文字含尚未設定與只存本機', () => {
+  it('isCloudConfigured false，狀態文字含尚未開放與只存本機', () => {
     expect(isCloudConfigured()).toBe(false);
-    expect(cloudStatusText()).toContain('尚未設定');
+    expect(cloudStatusText()).toContain('尚未開放');
     expect(cloudStatusText()).toContain('只存本機');
   });
 
   it('雲端存檔上傳／下載／登入一律 ok:false，不假裝成功', async () => {
     const up = await uploadSaveToCloud('slot1', { hello: 'world' });
     expect(up.ok).toBe(false);
-    expect(up.reason).toContain('尚未設定');
+    expect(up.reason).toContain('尚未開放');
     const down = await downloadSaveFromCloud('slot1');
     expect(down.ok).toBe(false);
-    expect(down.reason).toContain('尚未設定');
+    expect(down.reason).toContain('尚未開放');
     expect(down.data).toBeUndefined();
     const signIn = await signInToCloud();
     expect(signIn.ok).toBe(false);
-    expect(signIn.reason).toContain('尚未設定');
+    expect(signIn.reason).toContain('尚未開放');
   });
 
   it('全玩家排行榜走 Cloudflare：mock fetch 送分讀榜成功、連不上誠實 ok:false', async () => {

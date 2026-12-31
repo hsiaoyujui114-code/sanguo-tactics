@@ -96,12 +96,12 @@ export const Round19Panel: React.FC<Props> = ({ onClose, context, onStartCustomB
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card round19-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>🌟 第十九輪中心（稱號：{profile.title}）</h3>
+          <h3>🌟 養成抽卡中心（稱號：{profile.title}）</h3>
           <button className="btn-mini" onClick={onClose}>關閉</button>
         </div>
         <div className="hint-text">
-          🎟 招募券 {profile.tickets}｜圖鑑 {stats.owned}/{stats.total}（{stats.pct}%）｜賽季 {profile.season.id} {profile.season.points} 分・{seasonRank(profile.season.points)}｜
-          {cloudReady ? 'Firebase 已設定，真連線可用。' : 'Firebase 尚未設定：好友名單／段位／軍團本地真做，真連線誠實標示等設定。'}
+          🎟 招募券 {profile.tickets}｜圖鑑 {stats.owned}/{stats.total}（{stats.pct}%）｜本季 {profile.season.id.replace('-','年')}月 {profile.season.points} 分・{seasonRank(profile.season.points)}｜
+          {cloudReady ? '真連線可用。' : '好友名單／段位／軍團先存本機，真連線尚未開放。'}
         </div>
         {notice && <div className="hint-text round19-notice">{notice}</div>}
         <div className="round19-tabs">
@@ -119,7 +119,7 @@ export const Round19Panel: React.FC<Props> = ({ onClose, context, onStartCustomB
               <span className="hint-text">保底進度 {profile.pity}/30；重複卡自動轉該武將養成經驗。</span>
             </div>
             {gachaResults.length > 0 && <div className="hint-text">{gachaResults.join('、')}</div>}
-            <div className="section-label">📖 圖鑑收集（SSR {stats.byRarity.SSR.owned}/{stats.byRarity.SSR.total}・SR {stats.byRarity.SR.owned}/{stats.byRarity.SR.total}・R {stats.byRarity.R.owned}/{stats.byRarity.R.total}）</div>
+            <div className="section-label">📖 圖鑑收集（SSR {stats.byRarity.SSR.owned}/{stats.byRarity.SSR.total}＋SR {stats.byRarity.SR.owned}/{stats.byRarity.SR.total}＋R {stats.byRarity.R.owned}/{stats.byRarity.R.total}＝共 {stats.total} 位）</div>
             <div className="round19-row">
               {(['all', 'SSR', 'SR', 'R'] as const).map((r) => (
                 <button key={r} className={`btn-mini ${rarityFilter === r ? 'active' : ''}`} onClick={() => setRarityFilter(r)}>{r === 'all' ? '全部' : r}</button>
@@ -357,11 +357,11 @@ export const Round19Panel: React.FC<Props> = ({ onClose, context, onStartCustomB
             </div>
             <div className="section-label">🏅 賽季排名段位（每月重置，積分保留一半）</div>
             <div className="hint-text">
-              本季 {profile.season.id}：{profile.season.points} 分・段位【{seasonRank(profile.season.points)}】・{profile.season.wins} 勝 {profile.season.losses} 敗。
-              段位：青銅 0／白銀 250／黃金 500／白金 800／鑽石 1200／王者 2000。快速遊玩勝 +30 起、敗 -15。
+              本季 {profile.season.id.replace('-','年')}月（每月1日自動換季）：{profile.season.points} 分・段位【{seasonRank(profile.season.points)}】・{profile.season.wins} 勝 {profile.season.losses} 敗。
+              段位：青銅 0／白銀 250／黃金 500／白金 800／鑽石 1200／王者 2000。快速對戰勝 +30 起、敗 -15。
             </div>
             <button className="btn-mini" onClick={() => void onlineCall(() => submitSeasonPoints(profile.season.id, profile.season.points, '我'))}>
-              上傳賽季積分（Firebase）
+              上傳賽季積分
             </button>
           </div>
         )}

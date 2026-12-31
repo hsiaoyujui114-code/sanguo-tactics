@@ -1970,7 +1970,7 @@ html[data-skip-animations='true'] .battle-anim-allout {
 .minimap { position:absolute; left:12px; bottom:12px; width:168px; z-index:6; border:1px solid #c9a25e; border-radius:10px; overflow:hidden; background:rgba(23,18,12,.9); }
 .minimap-svg { display:block; width:100%; height:auto; }
 .minimap-label { font-size:11px; text-align:center; color:#fde68a; padding:2px; }
-.map-standees { position:absolute; right:12px; bottom:12px; z-index:6; display:flex; gap:6px; padding:6px 8px; border:1px solid #c9a25e; border-radius:12px; background:rgba(23,18,12,.82); }
+.map-standees { position:absolute; right:12px; bottom:12px; z-index:6; display:flex; gap:6px; max-width:min(92vw,560px); overflow-x:auto; padding:6px 8px; border:1px solid #c9a25e; border-radius:12px; background:rgba(23,18,12,.82); }
 .map-standee { text-align:center; font-size:11px; color:#f5ebd6; }
 .story-scene-card { max-width:860px; }
 .story-stage { position:relative; height:320px; border:2px solid #c9a25e; border-radius:14px; overflow:hidden; background:#2a2118; }
@@ -1984,7 +1984,7 @@ html[data-skip-animations='true'] .battle-anim-allout {
 .story-dialogue-body small { color:#fbbf24; }
 .story-dialogue-seal { width:54px; height:54px; display:grid; place-items:center; border-radius:12px; background:#991b1b; color:#fff; font-size:24px; font-weight:800; flex:0 0 auto; }
 .story-choices { margin-top:10px; }
-@media (max-width:640px){ .story-stage{height:260px} .minimap{width:124px} .map-standees{display:none} }
+@media (max-width:640px){ .story-stage{height:260px} .minimap{width:124px} .map-standees{right:6px;bottom:6px;max-width:72vw} }
 
 /* 第十八輪快速遊玩 */
 .quick-play-card { max-height: 92vh; overflow-y: auto; }
@@ -2017,3 +2017,30 @@ html[data-skip-animations='true'] .battle-anim-allout {
 .fx-fire { filter: drop-shadow(0 0 18px rgba(249,115,22,.9)); }
 .fx-arrows { filter: drop-shadow(0 0 12px rgba(253,224,71,.8)); }
 @media (prefers-reduced-motion: reduce) { .battle-fx-overlay { animation: none; } }
+
+/* 第二十一輪新手介紹與第一場引導 */
+.onboarding-card { max-height: 92vh; overflow-y: auto; }
+.onboarding-dots { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.onboarding-dot { min-width: 44px; min-height: 44px; border-radius: 999px; border: 1px solid #c9a25e; background: rgba(23,18,12,.8); cursor: pointer; font-size: 18px; }
+.onboarding-dot.active { background: #991b1b; outline: 2px solid #fbbf24; }
+.onboarding-step p { line-height: 1.7; font-size: 16px; }
+.onboarding-tip { color: #fde68a; font-weight: 700; }
+.onboarding-notice { border: 1px solid #c9a25e; border-radius: 8px; padding: 6px 10px; background: rgba(201,162,94,.18); }
+.first-guide-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 12px; z-index: 90; width: min(920px, 94vw); display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 2px solid #fbbf24; border-radius: 14px; background: rgba(23,18,12,.95); color: #f5ebd6; font-weight: 700; line-height: 1.5; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+.first-guide-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; }
+@media (max-width: 640px) { .first-guide-bar { flex-direction: column; align-items: stretch; bottom: 8px; } }
+
+.battle-toast{position:sticky;top:0;z-index:5;margin:8px 14px 0;padding:8px 12px;border:1px solid var(--gold);border-radius:10px;background:rgba(23,18,12,.94);color:#fde68a;font-weight:700}
+.battle-exit-lobby{position:sticky;top:0;z-index:6}
+.duel-bars{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px}
+.duel-fighter{min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;overflow-wrap:anywhere}
+@media(max-width:640px){.battle-header{flex-wrap:wrap}.battle-header-actions{justify-content:flex-start}.duel-card{max-height:92vh;overflow-y:auto}}
+@media(max-width:760px){
+ .battle-modal{overflow-y:auto}
+ .battle-header{padding:8px 10px;gap:6px}
+ .battle-header .battle-quote{display:none}
+ .battle-body{display:block;overflow:visible}
+ .grid-panel{justify-content:flex-start;padding:8px;overflow:visible}
+ .square-grid{width:min(86vw,560px);height:min(86vw,560px)}
+ .battle-sidebar{border-left:0;overflow:visible}
+}

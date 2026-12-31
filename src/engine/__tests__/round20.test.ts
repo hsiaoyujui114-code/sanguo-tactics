@@ -75,7 +75,7 @@ describe('第二十輪 Cloudflare 排行榜接線', () => {
     expect(modal).toContain('我的雲端記錄');
     expect(worker).toContain('CREATE'.length ? '/api/scores' : '');
     expect(worker).toContain('/api/records');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v14');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v17');
   });
 });
 
@@ -114,8 +114,8 @@ describe('第二十輪小修（實測3問題）', () => {
 
   it('文案分開寫：Cloudflare 排行榜記錄已上線、連線對戰等 Firebase', () => {
     const text = onlineStatusText();
-    expect(text).toContain('Cloudflare 已上線');
-    expect(text).toContain('連線對戰後台尚未設定');
+    expect(text).toContain('已上線');
+    expect(text).toContain('不同機連線對戰尚未開放');
     expect(text).not.toContain('全玩家排行榜都還不能用');
     const modal = readSrc('../../components/QuickPlayModal.tsx');
     expect(modal).toContain('玩家計數、排行榜、對局記錄走 Cloudflare 已上線');

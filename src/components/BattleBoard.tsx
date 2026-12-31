@@ -55,6 +55,7 @@ interface BattleBoardProps {
   onFinishBattle: (finalState: BattleState) => void;
   onInstantSave?: () => void; // 第十六輪戰鬥中即時存檔
   onInstantLoad?: () => void;
+  onExitToLobby?: () => void;
 }
 
 // 武將種子對照（頭像要勢力＋主屬性；民兵隊沒有種子就用預設）
@@ -139,6 +140,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
   onFinishBattle,
   onInstantSave,
   onInstantLoad,
+  onExitToLobby,
 }) => {
   // 第八輪：玩家方——攻方由 AI 操作時玩家是守方，反之玩家是攻方。
   // 所有選取／下令都必須同時符合「玩家方＋行動方」，敵軍不可選、不可下令。
@@ -494,6 +496,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
           )}
           {fxIcon && !uiSettings.skipAnimations && <div className={`battle-fx-overlay ${fxClass}`} aria-hidden="true">{fxIcon}{fxIcon}{fxIcon}</div>}
           <div className="battle-header-actions">
+            {onExitToLobby && <button className="btn-secondary battle-exit-lobby" onClick={onExitToLobby} title="離開本場回大廳（本場不結算）">🏠 返回大廳</button>}
             {onInstantSave && <button className="btn-secondary" onClick={onInstantSave} title="戰鬥中隨時存到存檔1，讀回同一戰場">💾 即時存檔</button>}
             {onInstantLoad && <button className="btn-secondary" onClick={onInstantLoad} title="讀取存檔1（戰場狀態一起讀回）">📂 即時讀檔</button>}
             <button className="btn-secondary" onClick={() => setShowHowTo(true)}>
@@ -561,6 +564,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
 
         {/* 第九輪：戰果視窗——自動結算／手動打完都先顯示勝負與損失，按確認才結算回大地圖。
             大亂鬥舊版自動結算後戰鬥直接消失、無戰果無戰報，現在結算前一定看得到這張。 */}
+        <div className="battle-toast" role="status" aria-live="polite">{hint ? `💡 ${hint}` : lastLog || '選我方部隊移動或攻擊。'}</div>
         {battle.finished && (
           <div className="battle-result-banner" role="alert">
             <strong>
@@ -582,7 +586,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                 ? `｜繳獲 ${battle.summary!.goldLooted} 金`
                 : ''}
             </span>
-            <span className="hint-text">{battle.quickPlay ? '按確認後結算快速遊玩分數，送本機與全玩家排行榜（後台未設定會誠實顯示），回大廳。' : '按「確認戰果並返回大地圖」後，城池歸屬、武將位置、戰報與戰績才會正式結算。'}</span>
+            <span className="hint-text">{battle.quickPlay ? '按確認後結算快速對戰分數，送本機與全玩家排行榜（後台未設定會誠實顯示），回大廳。' : '按「確認戰果並返回大地圖」後，城池歸屬、武將位置、戰報與戰績才會正式結算。'}</span>
           </div>
         )}
 
@@ -776,7 +780,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                       <>
                         <span>{fmt('武', selectedUnit.stats.wu, es.wu)}</span>
                         <span>{fmt('統', selectedUnit.stats.tong, es.tong)}</span>
-                        <span>{fmt('智', selectedUnit.stats.zhi, es.zhi)}</span>
+                        <span>{fmt('智', selectedUnit.stats.zhi, es.zhi)}</span>{(selectedUnit.stamina / Math.max(1, selectedUnit.maxStamina) < 0.8 || (selectedUnit.status.woundedTurns || 0) > 0) && <span>有效值下降原因：{(selectedUnit.status.woundedTurns || 0) > 0 ? '負傷；' : ''}{selectedUnit.stamina / Math.max(1, selectedUnit.maxStamina) < 0.4 ? '體力低於40%疲勞（能力×0.65）' : selectedUnit.stamina / Math.max(1, selectedUnit.maxStamina) < 0.8 ? '體力低於80%疲勞（能力×0.85）' : ''}，休息／回體力可恢復</span>}
                       </>
                     );
                   })()}
@@ -879,7 +883,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   {(() => { const tp = previewTactic(battle, selectedUnit.id, matchupEnemy?.id); const pd = matchupEnemy ? previewDamage(battle, selectedUnit.id, matchupEnemy.id) : null; return (
                     <div className="hint-text">
                       戰法【{tp?.tactic.name}】{tp?.tactic.desc}（射程 {tp?.tactic.range}、耗氣力 {tp?.tactic.staminaCost}、冷卻 {tp?.tactic.cooldown} 回合{(selectedUnit.tacticCooldownTurns || 0) > 0 ? `，冷卻中 ${selectedUnit.tacticCooldownTurns}` : ''}）
-                      {matchupEnemy && pd ? `｜傷害預測：普攻打 ${matchupEnemy.generalName} 約 ${pd.damage} 傷（對方剩 ${pd.targetRemaining}${pd.willKill ? '，可擊破' : ''}），反擊約 ${pd.counter}；戰法約 ${tp?.estimatedDamage} 傷` : ''}
+                      {matchupEnemy ? (() => { const d = manhattan(selectedUnit.x, selectedUnit.y, matchupEnemy.x, matchupEnemy.y); return d >= attackRange.min && d <= attackRange.max && pd ? `｜傷害預測（射程內）：普攻打 ${matchupEnemy.generalName} 約 ${pd.damage} 傷（對方剩 ${pd.targetRemaining}${pd.willKill ? '，可擊破' : ''}），反擊約 ${pd.counter}；戰法約 ${tp?.estimatedDamage} 傷` : `｜最近敵軍 ${matchupEnemy.generalName} 距離 ${d} 格，超出射程 ${attackRange.min}-${attackRange.max} 格，先移動靠近才顯示傷害預測`; })() : ''}
                     </div> ); })()}
                   <div className="btn-wrap">
                     <button className="btn-danger" disabled={selectedUnit.acted || selectedUnit.side !== battle.activeSide || (selectedUnit.tacticCooldownTurns || 0) > 0} onClick={() => { setMoveMenuUnitId(null); setTacticTargeting(true); setHint('請點戰法目標（攻擊戰法點敵軍，糧草接濟點友軍）。'); }}>
@@ -1037,7 +1041,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
               <div className="action-section move-menu" role="menu" aria-label="移動後選單">
                 <div className="section-label">{selectedUnit.generalName} 移動完成，要做什麼？</div>
                 <div className="btn-wrap">
-                  <button className="btn-danger" onClick={() => { setMoveMenuUnitId(null); setHint('攻擊：點射程內的敵軍（紅框）即可攻擊，或用戰法／全體／部分攻擊。'); }}>⚔ 攻擊</button>
+                  <button className="btn-danger" onClick={() => { setMoveMenuUnitId(null); const enemies = battle.units.filter((u) => u.side !== selectedUnit.side && u.troops > 0); const nearest = [...enemies].sort((a,b)=>manhattan(a.x,a.y,selectedUnit.x,selectedUnit.y)-manhattan(b.x,b.y,selectedUnit.x,selectedUnit.y))[0]; if (!nearest) setHint('場上沒有敵軍可攻擊。'); else { const d = manhattan(nearest.x, nearest.y, selectedUnit.x, selectedUnit.y); setHint(d >= attackRange.min && d <= attackRange.max ? `攻擊：最近敵軍 ${nearest.generalName} 距離 ${d} 格，在射程 ${attackRange.min}-${attackRange.max} 格內，點他（紅框）即可攻擊。` : `還打不到：最近敵軍 ${nearest.generalName} 距離 ${d} 格，你的射程只有 ${attackRange.min}-${attackRange.max} 格，請先移動靠近 ${Math.max(1, d - attackRange.max)} 格，或用全體／部分攻擊。`); } }}>⚔ 攻擊</button>
                   <button className="btn-warning" onClick={() => { setMoveMenuUnitId(null); setHint('策略：用下方「計謀施放」選一計，再點目標。牽制專門降士氣。'); }}>🧠 策略</button>
                   <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); setHint('道具：用下方「道具背包」選道具（回血／回氣力／解混亂）。'); }}>🎒 道具</button>
                   <button className="btn-secondary" onClick={() => { setMoveMenuUnitId(null); setHint('建工事：用下方「建陣／建箭樓／建埋火球」等按鈕選工事，再點格子。陣／土壘可建腳下，其餘只能建相鄰空格。'); }}>🧱 工事</button>
@@ -1245,7 +1249,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
             <div className="duel-card battle-anim-duel">
               <h3>武將單挑（第 {battle.duel.round} / 5 合）</h3><div className="battle-quote">💬 {battle.duel.attackerName}：「{quoteFor(battle.units.find((u) => u.id === battle.duel!.attackerUnitId)?.generalId || '', battle.duel.attackerName, () => 0)}」 vs {battle.duel.defenderName}：「{quoteFor(battle.units.find((u) => u.id === battle.duel!.defenderUnitId)?.generalId || '', battle.duel.defenderName, () => 0)}」</div><div className="hint-text">相剋：猛攻打斷必殺、必殺破防禦、防禦反猛攻、反擊剋猛攻。挨打/防禦反擊成功漲鬥志，贏者威風、敗者部隊大損負傷。</div>
               <div className="duel-bars">
-                <div>
+                <div className="duel-fighter">
+                  {(() => { const u = battle.units.find((x) => x.id === battle.duel!.attackerUnitId); return u ? <GeneralAvatar generalId={u.generalId} name={u.generalName} faction={u.faction} primaryStat={GENERAL_SEED_MAP[u.generalId]?.primaryStat || 'wu'} size={56} /> : null; })()}
                   <strong>{battle.duel.attackerName}</strong>（武 {battle.duel.attackerWu}）
                   <div>
                     HP: {battle.duel.attackerHp}/{battle.duel.attackerMaxHp}｜鬥志 {battle.duel.attackerFightingSpirit || 0}/100｜體力:{' '}
@@ -1253,7 +1258,8 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                   </div>
                 </div>
                 <div className="vs-badge">VS</div>
-                <div>
+                <div className="duel-fighter">
+                  {(() => { const u = battle.units.find((x) => x.id === battle.duel!.defenderUnitId); return u ? <GeneralAvatar generalId={u.generalId} name={u.generalName} faction={u.faction} primaryStat={GENERAL_SEED_MAP[u.generalId]?.primaryStat || 'wu'} size={56} /> : null; })()}
                   <strong>{battle.duel.defenderName}</strong>（武 {battle.duel.defenderWu}）
                   <div>
                     HP: {battle.duel.defenderHp}/{battle.duel.defenderMaxHp}｜鬥志 {battle.duel.defenderFightingSpirit || 0}/100｜體力:{' '}
@@ -1268,7 +1274,7 @@ export const BattleBoard: React.FC<BattleBoardProps> = ({
                     [
                       ['heavy', '猛攻（高傷、怕防禦反擊）'],
                       ['defend', '防禦（減傷並反擊猛攻，鬥志+）'],
-                      ['counter', '反擊（剋猛攻1.45倍、被必殺剋）'],
+                      ['counter', '反擊（剋猛攻、被必殺剋）'],
                       ['ultimate', '無雙必殺（耗體20+鬥志30、破防1.6倍、怕猛攻打斷）'],
                       ['trick', '暗器／拖刀計（HP<40%必中1.5倍，限1次）'],
                     ] as [DuelMove, string][]

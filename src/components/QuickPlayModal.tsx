@@ -13,7 +13,7 @@ import {
   startOnlineRoomBattle, subscribeMatchQueue, subscribeOnlineRoom, type OnlineRoom,
 } from '../utils/firebaseOnline';
 import { isCloudConfigured } from '../utils/cloudSave';
-import { listCloudScores, listLocalScores, type LeaderboardEntry } from '../utils/leaderboard';
+import { leaderboardModeLabel, listCloudScores, listLocalScores, type LeaderboardEntry } from '../utils/leaderboard';
 import { cfListRecords, cfPlayerCount, cfRegisterPlayer } from '../utils/cloudflareLeaderboard';
 import type { FactionId, QuickBattleKind, QuickLoadoutSlot, QuickPlayConfig, RoomConfig } from '../types/game';
 
@@ -161,7 +161,7 @@ export const QuickPlayModal: React.FC<Props> = ({ onClose, onStartGame }) => {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card wide quick-play-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>⚡ 快速遊玩（1對1／2對2・不同機連線）</h3>
+          <h3>⚡ 快速對戰（1對1每邊3將／2對2每邊4將）</h3>
           <button className="btn-mini" onClick={onClose}>關閉</button>
         </div>
         <p className="hint-text">
@@ -171,7 +171,7 @@ export const QuickPlayModal: React.FC<Props> = ({ onClose, onStartGame }) => {
 
         <div className="quick-play-grid">
           <label>模式
-            <select aria-label="快速遊玩模式" value={teamSize} onChange={(e) => { const v = Number(e.target.value) as 1 | 2; setTeamSize(v); resetLoadout(playerFaction, battleKind, v); }}>
+            <select aria-label="快速對戰模式" value={teamSize} onChange={(e) => { const v = Number(e.target.value) as 1 | 2; setTeamSize(v); resetLoadout(playerFaction, battleKind, v); }}>
               <option value={1}>1 對 1（每人 3 將）</option>
               <option value={2}>2 對 2（每人 2 將，隊友可真人或 AI 補位）</option>
             </select>
@@ -340,8 +340,8 @@ export const QuickPlayModal: React.FC<Props> = ({ onClose, onStartGame }) => {
             })}>🏆 全玩家排行榜</button>
           </div>
           {cloudScores && (cloudScores.length === 0
-            ? <p className="hint-text">全玩家排行榜還沒有成績，打完快速遊玩結算就會送分上榜。</p>
-            : <ol>{cloudScores.map((e, i) => <li key={i}>{e.name}｜{e.mode ?? e.faction}｜{e.score} 分｜{e.turns} 回合</li>)}</ol>)}
+            ? <p className="hint-text">全玩家排行榜還沒有成績，打完快速對戰結算就會送分上榜。玩家總數包含已登記但還沒上榜的人，所以可能比榜單人數多。</p>
+            : <ol>{cloudScores.map((e, i) => <li key={i}>{e.name}｜{leaderboardModeLabel(e.mode)}｜{e.score} 分｜{e.turns} 回合</li>)}</ol>)}
           {!cloudScores && listLocalScores(5).length > 0 && (
             <p className="hint-text">本機排行榜前五：{listLocalScores(5).map((e) => `${e.name} ${e.score}分`).join('、')}</p>
           )}

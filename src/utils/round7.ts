@@ -49,7 +49,7 @@ export function applyScenario(
       garrisonTroops,
       // 第八輪：劇本換了歸屬／武將位置後，舊防禦預案名單作廢（App 開局會按駐守重建），
       // 避免預案把已移走的武將顯示在原城（一將兩地）。
-      defensePreset: { ...node.defensePreset, generalIds: [], gridPositions: [] },
+      defensePreset: { ...node.defensePreset, generalIds: [], gridPositions: [], maxTroops: Math.max(node.defensePreset.maxTroops || 0, Object.values(garrisonTroops).reduce((a,c)=>a+c,0)) },
     };
   });
 

@@ -211,13 +211,13 @@ describe('round19 social season records', () => {
       await spectateRoom('ABC123', () => undefined),
     ]) {
       expect(res.ok).toBe(false);
-      expect(res.reason).toContain('後台尚未設定');
+      expect(res.reason).toContain('尚未開放');
     }
   });
 
   it('sw 版號 v12、中心入口存在', () => {
     const sw = readSrc('../../../public/sw.js');
-    expect(sw).toContain('sanguo-offline-v14');
+    expect(sw).toContain('sanguo-offline-v17');
     const lobby = readSrc('../../components/Lobby.tsx');
     expect(lobby).toContain('第十九輪中心');
     const app = readSrc('../../App.tsx');

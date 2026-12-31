@@ -17,6 +17,7 @@ import { SaveLoadModal } from './components/SaveLoadModal';
 import { StatsModal } from './components/StatsModal';
 import { StrategicMap } from './components/StrategicMap';
 import { TutorialModal } from './components/TutorialModal';
+import { FIRST_GAME_GUIDE_STEPS, markFirstGuideDone, shouldShowFirstGuide } from './utils/onboarding';
 import { Round7Panel } from './components/Round7Panel';
 import { ReplayViewer } from './components/ReplayViewer';
 import { chooseAiMarch, chooseAiReinforce, encirclementSidesFor, garrisonTotal, pickAiUnitId, pickBestAiGenerals, quickEncirclementSides } from './utils/ai';
@@ -141,6 +142,9 @@ export function App() {
   const [showQuestModal, setShowQuestModal] = useState<boolean>(false);
   // 第四輪新功能：教學／存檔／戰績視窗、音效開關、連線在線人數
   const [showTutorial, setShowTutorial] = useState<boolean>(false);
+  // 第二十一輪第一場引導提示條：可關、關了記住
+  const [showFirstGuide, setShowFirstGuide] = useState<boolean>(() => shouldShowFirstGuide());
+  const [firstGuideStep, setFirstGuideStep] = useState(0);
   const [showHowTo, setShowHowTo] = useState<boolean>(false); // 第十輪怎麼玩
   const [storyChapterId, setStoryChapterId] = useState<string | null>(null); // 第十一輪劇情模式待選章節
   const mpSeqRef = useRef(0); // 第十一輪連線狀態同步 seq 去重
@@ -552,8 +556,8 @@ export function App() {
       ...(leveled.targetLevel
         ? [`【我軍等級】${cfg.armyLevelMode === 'level99' ? '全軍 99 級' : '追上最高'}：我軍全員 Lv.${leveled.targetLevel}，敵軍不變。`]
         : []),
-      ...(cfg.quickExperience ? ['【快速體驗】直接進攻戰役目標城，不用先經營大地圖。'] : []),
-      ...(cfg.quickPlay ? [`【快速遊玩】${cfg.quickPlay.teamSize}對${cfg.quickPlay.teamSize} ${cfg.quickPlay.opponent === 'online' ? `連線房間 ${cfg.quickPlay.roomCode ?? ''}` : '打 AI'}，直接進戰場。`] : []),
+      ...(cfg.quickExperience ? ['【名戰役跳關】直接進攻戰役目標城，不用先經營大地圖。'] : []),
+      ...(cfg.quickPlay ? [`【快速對戰】${cfg.quickPlay.teamSize}對${cfg.quickPlay.teamSize} ${cfg.quickPlay.opponent === 'online' ? `連線房間 ${cfg.quickPlay.roomCode ?? ''}` : '打 AI'}，直接進戰場。`] : []),
     ]);
 
     if (cfg.storyMode) {
@@ -790,13 +794,13 @@ export function App() {
       const assignments = buildDispatchWithReserveAssignments({ origin, generals: ownedPlayerGenerals, nodes, troopPool: playerEcon?.troopPool || {}, reserveTroops: Math.min(30000, Math.floor(originTotal / 3)) });
       if (assignments.length > 0 && launchAttackRef.current) {
         setPendingQuick(false);
-        pushLog(`【快速體驗】${notice}`);
+        pushLog(`【名戰役跳關】${notice}`);
         launchAttackRef.current(origin, target, assignments, 'yulin', false);
         return;
       }
     }
     setPendingQuick(false);
-    pushLog('【快速體驗】找不到可直接進攻的目標城，先在大地圖經營再出兵。');
+    pushLog('【名戰役跳關】找不到可直接進攻的目標城，先在大地圖經營再出兵。');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingQuick, config, nodes, battle]);
 
@@ -820,7 +824,7 @@ export function App() {
       initial.logs.push(`【自訂地圖】${cm.name}（${cm.size}×${cm.size}${cm.night ? '・夜戰' : ''}）開打！`);
     }
     setBattle(initial);
-    pushLog(`【快速遊玩】${cfg.teamSize}對${cfg.teamSize} ${cfg.battleKind === 'siege' ? '攻城戰' : cfg.battleKind === 'naval' ? '水戰' : '野戰'}開打，${cfg.maxTurns} 回合上限${cfg.opponent === 'online' ? `，連線房間 ${cfg.roomCode ?? ''}，你是${(cfg.onlineSide ?? 'attacker') === 'attacker' ? '攻方' : '守方'}` : '，打 AI'}。`);
+    pushLog(`【快速對戰】${cfg.teamSize}對${cfg.teamSize} ${cfg.battleKind === 'siege' ? '攻城戰' : cfg.battleKind === 'naval' ? '水戰' : '野戰'}開打，${cfg.maxTurns} 回合上限${cfg.opponent === 'online' ? `，連線房間 ${cfg.roomCode ?? ''}，你是${(cfg.onlineSide ?? 'attacker') === 'attacker' ? '攻方' : '守方'}` : '，打 AI'}。`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingQuickPlay, config, generals, battle]);
 
@@ -941,7 +945,7 @@ export function App() {
       name: qp.playerName || '玩家', faction: qp.playerFaction, score,
       cities: 0, turns: recordTurns, date: new Date().toISOString(), mode,
     });
-    pushLog(`【快速遊玩結算】${won ? '勝利' : finalBattle.winner === 'draw' ? '平手' : '敗北'}，得分 ${score} 分（${qp.teamSize}對${qp.teamSize}，第 ${recordTurns} 回合），已記本機排行榜。`);
+    pushLog(`【快速對戰結算明細】${won ? '勝利' : finalBattle.winner === 'draw' ? '平手' : '敗北'}，得分 ${score} 分＝勝負分＋剩餘兵力分＋殲敵分－回合分（${qp.teamSize}對${qp.teamSize}，第 ${recordTurns} 回合）；金幣／糧食不因快速對戰改變，已記本機排行榜。`);
     void submitQuickPlayScore({
       name: qp.playerName || '玩家', faction: qp.playerFaction, score,
       cities: 0, turns: recordTurns, date: new Date().toISOString(), mode,
@@ -1323,6 +1327,7 @@ export function App() {
     if (summary.goldLooted > 0 && !isDraw) {
       pushLog(`【繳獲】${atkWon ? FACTION_META[finalBattle.attackerFaction].name : FACTION_META[finalBattle.defenderFaction].name} 繳獲 ${summary.goldLooted} 金${summary.lootEquipmentName ? `，並從${summary.lootFromGeneralName}身上繳獲【${summary.lootEquipmentName}】入裝備庫` : ''}，已入帳。`);
     }
+    pushLog(`【結算明細】金幣：繳獲 ${summary.goldLooted} 金入勝方；糧食：本場戰鬥不另外增減（出征糧耗已在出兵時扣除）；TP：攻方戰鬥賺 ${finalBattle.tpEarned?.attacker || 0}${atkWon ? '＋勝利 150' : ''}、守方戰鬥賺 ${finalBattle.tpEarned?.defender || 0}${!atkWon && !isDraw ? '＋守勝 100' : ''}；生還兵力照兵種歸隊／駐城，戰損攻 ${formatTroops(summary.attackerLosses)}／守 ${formatTroops(summary.defenderLosses)}。`);
     for (const line of battleLogs) pushLog(line);
     pushLog(
       isDraw
@@ -3054,6 +3059,8 @@ export function App() {
   };
 
   const totalPoolTroops = Object.values(playerEcon.troopPool).reduce((s, v) => s + v, 0);
+  const ownedCityGarrisonTroops = nodes.filter((n) => n.owner === playerFaction).reduce((sum, n) => sum + Object.values(n.garrisonTroops).reduce((a, c) => a + Math.max(0, c), 0), 0);
+  const unstationedPoolTroops = totalPoolTroops - ownedCityGarrisonTroops;
   const ownedCityCount = nodes.filter((n) => n.owner === playerFaction).length;
 
   return (
@@ -3098,7 +3105,7 @@ export function App() {
         <div className="hud-right">
           <span>💰 {playerEcon.gold} 金</span>
           <span>🌾 {playerEcon.food} 糧</span>
-          <span>⚔️ 總兵池 {formatTroops(totalPoolTroops)}</span>
+          <span title={`各城守軍合計 ${formatTroops(ownedCityGarrisonTroops)}；總兵池還含未駐城／行軍預備兵 ${formatTroops(unstationedPoolTroops)}，所以和各城加總可能差一點`}>⚔️ 總兵池 {formatTroops(totalPoolTroops)}（城內 {formatTroops(ownedCityGarrisonTroops)}＋未駐城 {formatTroops(unstationedPoolTroops)}）</span>
           <span>🏯 城池 {ownedCityCount}</span>
           <span>💀 殲敵 {formatTroops(playerEcon.kills)}</span><span>🔬 TP {playerEcon.tp || 0}</span>{config.twoPlayerLocal && <span className="badge highlight">雙人同機 1P攻/2P守</span>}
           {config.mode === 'quick' && (
@@ -3110,7 +3117,7 @@ export function App() {
             📋 任務清單
           </button>
           <button className="btn-gold-outline btn-sm" onClick={() => setShowRound19(true)}>
-            🌟 第十九輪中心
+            🌟 養成抽卡中心
           </button>
           {/* 第四輪：教學／存檔／讀檔／戰績／音效開關 */}
           <button className="btn-secondary btn-sm" onClick={() => { playSound('click'); setShowTutorial(true); }}>
@@ -3886,6 +3893,7 @@ export function App() {
           onFinishBattle={config.quickPlay ? finishQuickPlayBattle : applyBattleResult}
           onInstantSave={() => doSave('slot1')}
           onInstantLoad={() => doLoadSave('slot1')}
+          onExitToLobby={() => { setBattle(null); setConfig(null); }}
         />
       )}
 
@@ -3935,6 +3943,20 @@ export function App() {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {showFirstGuide && (
+        <div className="first-guide-bar" role="note">
+          <span>{FIRST_GAME_GUIDE_STEPS[firstGuideStep]}</span>
+          <span className="first-guide-actions">
+            {firstGuideStep < FIRST_GAME_GUIDE_STEPS.length - 1 ? (
+              <button className="btn-primary btn-sm" onClick={() => setFirstGuideStep(firstGuideStep + 1)}>下一步 →</button>
+            ) : (
+              <button className="btn-primary btn-sm" onClick={() => { markFirstGuideDone(); setShowFirstGuide(false); }}>懂了，開始玩</button>
+            )}
+            <button className="btn-mini" title="關閉引導，之後不再出現" onClick={() => { markFirstGuideDone(); setShowFirstGuide(false); }}>關閉引導 ✕</button>
+          </span>
         </div>
       )}
 
