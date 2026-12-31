@@ -1489,7 +1489,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
 
   // AI picks move
   const aiMoves: DuelMove[] = ['heavy', 'defend', 'counter'];
-  if (d.defenderStamina >= 20) aiMoves.push('ultimate');
+  if (d.defenderStamina >= 20 && (d.defenderFightingSpirit || 0) >= 30) aiMoves.push('ultimate');
   if (!d.defenderTrickUsed && d.defenderHp < d.defenderMaxHp * 0.4) aiMoves.push('trick');
   const aiMove = aiMoves[Math.floor(Math.random() * aiMoves.length)];
 
@@ -1497,8 +1497,8 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
   if (aMove === 'ultimate' && (d.attackerStamina < 20 || (d.attackerFightingSpirit || 0) < 30)) aMove = 'heavy';
   if (aMove === 'trick' && (d.attackerTrickUsed || d.attackerHp >= d.attackerMaxHp * 0.4)) aMove = 'heavy';
 
-  const baseA = Math.round(28 + d.attackerWu * 0.55);
-  const baseD = Math.round(28 + d.defenderWu * 0.55);
+  const baseA = Math.round(18 + d.attackerWu * 0.75);
+  const baseD = Math.round(18 + d.defenderWu * 0.75);
 
   let dmgToD = 0;
   let dmgToA = 0;
@@ -1513,7 +1513,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
     dmgToD = Math.round(baseA * 1.5);
   } else if (aMove === 'counter') {
     // 反擊剋猛攻、被必殺剋、對防禦小傷（相剋：猛攻>必殺? 必殺破防禦、防禦反猛攻、反擊剋猛攻、猛攻打斷必殺）
-    if (aiMove === 'heavy') dmgToD = Math.round(baseA * 1.45);
+    if (aiMove === 'heavy') dmgToD = Math.round(baseA * 1.15);
     else if (aiMove === 'ultimate') dmgToD = Math.round(baseA * 0.3);
     else if (aiMove === 'defend') dmgToD = Math.round(baseA * 0.5);
     else dmgToD = Math.round(baseA * 0.9);
@@ -1522,7 +1522,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
       dmgToD = Math.round(baseA * 0.4);
       dmgToA += Math.round(baseD * 0.65); // counter
     } else if (aiMove === 'counter') {
-      dmgToD = Math.round(baseA * 0.35);
+      dmgToD = Math.round(baseA * 0.55);
     } else {
       dmgToD = Math.round(baseA * 1.15);
     }
@@ -1537,7 +1537,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
   if (aiMove === 'trick') {
     dmgToA += Math.round(baseD * 1.5);
   } else if (aiMove === 'counter') {
-    if (aMove === 'heavy') dmgToA += Math.round(baseD * 1.45);
+    if (aMove === 'heavy') dmgToA += Math.round(baseD * 1.15);
     else if (aMove === 'ultimate') dmgToA += Math.round(baseD * 0.3);
     else if (aMove === 'defend') dmgToA += Math.round(baseD * 0.5);
     else dmgToA += Math.round(baseD * 0.9);
@@ -1546,7 +1546,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
       dmgToA += Math.round(baseD * 0.4);
       dmgToD += Math.round(baseA * 0.65);
     } else if (aMove === 'counter') {
-      dmgToA += Math.round(baseD * 0.35);
+      dmgToA += Math.round(baseD * 0.55);
     } else {
       dmgToA += Math.round(baseD * 1.15);
     }
@@ -1584,7 +1584,7 @@ export function resolveDuelRound(prev: BattleState, playerMove: DuelMove): Battl
     trick: '暗器/拖刀計',
   };
   d.logs.push(
-    `第 ${d.round} 回合：${d.attackerName}[${label[aMove]}] vs ${d.defenderName}[${label[aiMove]}] → 敵受 ${dmgToD} 傷、我受 ${dmgToA} 傷`
+    `第 ${d.round} 回合：${d.attackerName}[${label[aMove]}] vs ${d.defenderName}[${label[aiMove]}] → 敵受 ${dmgToD} 傷、我受 ${dmgToA} 傷（基礎傷依武力：我 ${baseA}／敵 ${baseD}，再乘招式相剋；武力差越大越明顯）`
   );
 
   if (d.defenderHp <= 0 || d.attackerHp <= 0 || d.round >= 5) {
@@ -1725,7 +1725,7 @@ export function beginSideTurn(prev: BattleState): BattleState {
         if (heal > 0) u.troops += heal;
         const staminaGain = Math.round(5 * (1 + 0.5 * logi));
         u.stamina = Math.min(u.maxStamina, u.stamina + staminaGain);
-        const label = state.hasPort ? '港口收益' : '守城補給';
+        const label = state.hasPort ? '港口補給' : state.isSiege ? '守城補給' : '野戰糧道補給';
         state.logs.push(`【${label}】${u.generalName} 糧道暢通，回兵 ${heal}（兵力 ${before}→${u.troops}）、氣力 +${staminaGain}。`);
       }
     }
@@ -2725,8 +2725,11 @@ export function runAiBattleTurn(prev: BattleState): BattleState {
 
     if (targetInRange) {
       state = attackBattleUnit(state, refreshed.id, targetInRange.id);
-    } else if (side === 'attacker' && state.isSiege && (state.gateHp > 0 || state.wallHp > 0)) {
+    } else if (side === 'attacker' && state.isSiege && (state.gateHp > 0 || state.wallHp > 0) && Math.abs((state.gridSize - 4) - refreshed.x) <= range.max) {
       state = attackGateOrWall(state, refreshed.id);
+    } else if (!refreshed.acted) {
+      const d = manhattan(refreshed.x, refreshed.y, nearest.x, nearest.y);
+      state.logs.push(`【AI 待命】${refreshed.generalName} 本回合沒有攻擊：最近敵軍 ${nearest.generalName} 距離 ${d} 格，射程 ${range.min}-${range.max} 格${policy === 'hold' ? '，守城策略優先待在防禦位置' : d > range.max ? '，已朝敵軍移動但還沒進入射程' : '，位置或行動受限'}。`);
     }
   }
 
@@ -2745,6 +2748,7 @@ export function resolveFullAutoBattle(initial: BattleState): BattleState {
     isAutoAttacker: true,
     isAutoDefender: true,
   };
+  state.logs.push(`【自動結算】從第 ${state.turn} 回合開始由電腦接手雙方打完；回合數會往前跳，武將體力下降會疲勞，武／統／智有效值可能下降（體力<80% ×0.85、<40% ×0.65），不是能力被永久刪掉。`);
   let guard = 0;
   while (!state.finished && guard < 40) {
     state = runAiBattleTurn(state);
@@ -2778,6 +2782,7 @@ export function resolveFullAutoBattle(initial: BattleState): BattleState {
     };
     state.logs.push(`【戰報】40 步未分勝負，依剩餘兵力判${state.winner === 'attacker' ? '攻方' : '守方'}獲勝。`);
   }
+  state.logs.push(`【自動結算完成】打到第 ${state.turn} 回合結束；參戰武將體力與負傷會帶回大地圖，休息可恢復有效能力。`);
   return state;
 }
 
@@ -2977,11 +2982,11 @@ function round14EndOfSide(state: BattleState, side: 'attacker' | 'defender') {
         const dmg = Math.round((fort.kind === 'arrowTower' ? 500 : 700) * (1 + 0.25 * fortTech));
         const before = targets[0].troops;
         const dealt = applyTroopDamage(targets[0], dmg, state.logs);
-        state.logs.push(`【${def.name}齊射】回合結束自動攻擊 ${targets[0].generalName}，造成 ${dealt} 傷（兵力 ${before}→${targets[0].troops}）！`);
+        state.logs.push(`【${side === 'attacker' ? '攻方' : '守方'}${def.name}齊射】回合結束自動攻擊敵軍 ${targets[0].generalName}，造成 ${dealt} 傷（兵力 ${before}→${targets[0].troops}）；工事只打敵軍，不打同陣營。`);
         if (fort.kind === 'catapult') for (const o of targets.filter((e) => e.id !== targets[0].id && manhattan(e.x, e.y, targets[0].x, targets[0].y) === 1)) {
           const ob = o.troops;
           const d2 = applyTroopDamage(o, Math.round(dmg * 0.5), state.logs);
-          state.logs.push(`【投石台】範圍波及 ${o.generalName}，造成 ${d2} 傷（兵力 ${ob}→${o.troops}）！`);
+          state.logs.push(`【${side === 'attacker' ? '攻方' : '守方'}投石台】範圍波及敵軍 ${o.generalName}，造成 ${d2} 傷（兵力 ${ob}→${o.troops}）。`);
         }
       }
     } else if (fort.kind === 'ladder' && state.isSiege && side === 'attacker') {

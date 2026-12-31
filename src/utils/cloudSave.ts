@@ -31,7 +31,7 @@ export interface CloudResult {
 }
 
 const NOT_CONFIGURED_REASON =
-  '雲端存檔尚未設定，只存本機。請先照 FIREBASE_SETUP.md 完成設定。';
+  'Google 雲端存檔尚未開放，目前只存本機（這台裝置），換裝置不會跟過去。';
 
 export function isCloudConfigured(): boolean {
   return (
@@ -47,7 +47,7 @@ export function isCloudConfigured(): boolean {
 
 export function cloudStatusText(): string {
   if (!isCloudConfigured()) {
-    return '雲端存檔尚未設定，目前只存本機（這台裝置的瀏覽器）。設定方法見 FIREBASE_SETUP.md。';
+    return '尚未開放，目前只存本機';
   }
   return `雲端存檔已設定（Firebase 專案：${CLOUD_SAVE_CONFIG!.projectId}），登入 Google 後可上傳／下載存檔。`;
 }
@@ -69,7 +69,7 @@ function errorText(err: unknown): string {
     return 'Firebase 還沒開啟這種登入方式（Authentication → 登入方式啟用 Google 與匿名）。';
   }
   if (code === 'permission-denied') {
-    return 'Firestore 拒絕存取（permission-denied），請確認 FIREBASE_SETUP.md 的安全規則已發布。';
+    return '雲端存檔拒絕存取，請稍後再試；目前進度仍存本機。';
   }
   return code ? `${message}（${code}）` : message;
 }

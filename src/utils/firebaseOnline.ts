@@ -20,7 +20,7 @@ export interface OnlineResult {
 }
 
 export const ONLINE_NOT_CONFIGURED =
-  '玩家計數、全玩家排行榜、對局記錄走 Cloudflare 已上線；連線對戰後台尚未設定（Firebase config 還是空的），房間碼／快速配對還不能用，快速遊玩可先打 AI。照 FIREBASE_SETUP.md 設定好就能不同機連線。';
+  '玩家計數、全玩家排行榜、對局記錄已上線；不同機連線對戰尚未開放，房間碼／快速配對還不能用，快速對戰可先打 AI。';
 
 export function onlineStatusText(): string {
   return isCloudConfigured()
@@ -30,7 +30,7 @@ export function onlineStatusText(): string {
 
 function errText(err: unknown): string {
   const e = err as { code?: unknown; message?: unknown } | null;
-  if (e?.code === 'permission-denied') return 'Firestore 拒絕存取，請確認 FIREBASE_SETUP.md 的安全規則已發布。';
+  if (e?.code === 'permission-denied') return '連線服務拒絕存取，請稍後再試。';
   return e?.message ? String(e.message) : String(err ?? '未知錯誤');
 }
 

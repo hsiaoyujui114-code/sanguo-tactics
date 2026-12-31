@@ -450,9 +450,9 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
                 const portraitGen = scoutVisible(node)
                   ? stationed.find((g) => hasPortrait(g.id))
                   : undefined;
-                const names = [...new Set(stationed.map((g) => g.name))].slice(0, 2);
+                const names = [...new Set(stationed.map((g) => g.name))];
                 const label = scoutVisible(node)
-                  ? `${names.length > 0 ? names.join('·') : '無大將'}｜${formatTroops(totalGarrison)}兵`
+                  ? `${names.length > 0 ? `${names.join('·')}（${names.length}將）` : '無大將'}｜${formatTroops(totalGarrison)}兵`
                   : '？兵力未知';
                 const w = Math.max(64, label.length * 11 + 12);
                 return (
@@ -538,10 +538,10 @@ export const StrategicMap: React.FC<StrategicMapProps> = ({
       {/* 第十六輪：選中城池的駐將以 2.5D 立體人物站出來 */}
       {(() => {
         const sel = nodes.find((n) => n.id === selectedNodeId);
-        const stationed = sel ? generals.filter((g) => !g.capturedBy && !g.transfer && g.cityId === sel.id).slice(0, 3) : [];
+        const stationed = sel ? generals.filter((g) => !g.capturedBy && !g.transfer && g.cityId === sel.id) : [];
         if (!sel || stationed.length === 0) return null;
         return (
-          <div className="map-standees" aria-label={`${sel.name}駐將（2.5D 立體人物）`}>
+          <div className="map-standees" aria-label={`${sel.name}駐將共 ${stationed.length} 位（可左右捲動）`}>
             {stationed.map((g) => (
               <div key={g.id} className="map-standee">
                 <StandeeFigure generalId={g.id} name={g.name} faction={g.faction} size={40} />

@@ -3,6 +3,8 @@ import { getGeneralDeed } from '../data/deeds';
 import { GeneralAvatar } from './GeneralAvatar';
 import { TutorialModal } from './TutorialModal';
 import { HowToPlayModal } from './HowToPlayModal';
+import { OnboardingModal } from './OnboardingModal';
+import { BEGINNER_PRESET, DIFFICULTY_GUIDE, markOnboardingSeen, shouldShowOnboarding } from '../utils/onboarding';
 import { CustomEditor } from './CustomEditor';
 import { DIFFICULTIES, SCENARIOS } from '../data/round7';
 import { createMapNodes } from '../data/maps';
@@ -14,7 +16,7 @@ import { Round19Panel } from './Round19Panel';
 import { loadProfile, type CustomBattleMap } from '../utils/round19';
 import { defaultQuickLoadout } from '../utils/round18';
 import { loadUiSettings, saveUiSettings, applyUiSettings, type UiSettings } from '../utils/uiSettings';
-import { listCloudScores, listLocalScores, type LeaderboardEntry } from '../utils/leaderboard';
+import { leaderboardModeLabel, listCloudScores, listLocalScores, type LeaderboardEntry } from '../utils/leaderboard';
 import { cfListRecords, cfRegisterPlayer } from '../utils/cloudflareLeaderboard';
 import { STORY_CHAPTERS } from '../data/round11';
 import { ARMY_LEVEL_MODES } from '../data/round16';
@@ -98,6 +100,19 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
   const [showStratagemCodex, setShowStratagemCodex] = useState(false);
   // 第四輪：大廳也能看新手教學
   const [showTutorial, setShowTutorial] = useState(false);
+  // 第二十一輪：第一次進遊戲自動跳新手介紹，跳過/看完記住，老玩家不被擋
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => shouldShowOnboarding());
+  const [beginnerNotice, setBeginnerNotice] = useState('');
+  const closeOnboarding = () => { markOnboardingSeen(); setShowOnboarding(false); };
+  const applyBeginnerPreset = () => {
+    markOnboardingSeen(); setShowOnboarding(false);
+    setDifficulty(BEGINNER_PRESET.difficulty);
+    setArmyLevelMode(BEGINNER_PRESET.armyLevelMode);
+    setMode('quick');
+    if (playerFaction === 'nanman') { setPlayerFaction('shu'); setSelectedGeneralIds(RECOMMENDED_5.shu); }
+    setBeginnerNotice(`已套用${BEGINNER_PRESET.label}：選好勢力武將（已幫你選推薦 5 將）按出征就好。`);
+    setStep('setup');
+  };
   const [showHowTo, setShowHowTo] = useState(false); // 第十輪怎麼玩
   const [storyMode, setStoryMode] = useState(false); // 第十一輪劇情模式
   const [twoPlayerLocal, setTwoPlayerLocal] = useState(false); // 第十四輪雙人同機
@@ -243,6 +258,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <span>三國戰棋・純策略沙盤</span>
         </div>
         <div className="topbar-actions">
+          <button className="btn-ghost" onClick={() => setShowOnboarding(true)}>
+            🌱 新手介紹
+          </button>
           <button className="btn-ghost" onClick={() => setShowTutorial(true)}>
             📖 新手教學
           </button>
@@ -256,10 +274,10 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             🏆 排行榜
           </button>
           <button className="btn-ghost" onClick={() => setShowQuickPlay(true)}>
-            ⚡ 快速遊玩（1對1／2對2連線）
+            ⚡ 快速對戰（1對1快速打／2對2）
           </button>
           <button className="btn-ghost" onClick={() => setShowRound19(true)}>
-            🌟 第十九輪中心（養成抽卡・每日・好友軍團）
+            🌟 養成抽卡中心（每日・好友軍團）
           </button>
           <button className="btn-ghost" onClick={() => setShowStratagemCodex(true)}>
             📜 三國計謀圖鑑（{STRATAGEMS.length} 計）
@@ -271,7 +289,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             ✏️ 自創武將／地圖編輯器
           </button>
           <button className="btn-gold-outline" disabled title={cloudStatusText()}>
-            👤 Google 雲端存檔（{cloudStatusText()}）
+            👤 Google 雲端存檔：{cloudStatusText()}
           </button>
         </div>
       </div>
@@ -298,9 +316,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <div className="welcome-mode-cards">
             <button className="hero-mode-card card-quick" onClick={() => handleSelectMode('quick')}>
               <div className="mode-card-tag">回合制・三足鼎立</div>
-              <h2>快速遊戲模式</h2>
+              <h2>主線統一（經營大地圖）</h2>
               <p>
-                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。本機單人對戰 2 AI；不同機連線對打請用上方「快速遊玩」。
+                每回合 3 點政令點精打細算：徵兵、屯糧、修城、外交挾天子、戰略計謀與正方形棋盤戰術對決。本機單人對戰 2 AI；不同機連線對打請用上方「快速對戰」。
               </p>
               <div className="mode-card-cta">進入選勢力與點將 →</div>
             </button>
@@ -318,11 +336,22 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
       )}
 
       {step === 'welcome' && (
+        <div className="quick-exp-box onboarding-welcome-box">
+          <div className="section-heading">🌱 第一次玩？先看新手介紹，或一鍵新手設定</div>
+          <div className="btn-wrap">
+            <button className="btn-primary" onClick={() => setShowOnboarding(true)}>🌱 新手介紹：如何玩（白話 7 步）</button>
+            <button className="btn-warning" onClick={applyBeginnerPreset}>🌱 一鍵新手設定開始（簡單 AI＋我軍等級追上最高）</button>
+          </div>
+          <div className="hint-text">目標是打下城池統一中原；派兵記得留守，戰場移動完選攻擊／計謀／單挑。太難就先用新手設定，贏幾場再調難。</div>
+        </div>
+      )}
+
+      {step === 'welcome' && (
         <div className="quick-exp-box">
-          <div className="section-heading">⚡ 快速遊玩（時間不多打這個：1對1／2對2・不同機連線・AI 補位）</div>
+          <div className="section-heading">⚡ 快速對戰（時間不多打這個：1對1每邊3將／2對2每邊4將）</div>
           <div className="btn-wrap">
             <button className="btn-primary" onClick={() => setShowQuickPlay(true)}>
-              ⚡ 快速遊玩：選戰場／武將／武器，一頁選完開打
+              ⚡ 快速對戰：選戰場／武將／武器，一頁選完開打
             </button>
           </div>
           <div className="hint-text">攻城／野戰／水戰、地圖大小、回合上限自己選；房間碼邀請朋友在另一台裝置加入，或快速配對，等太久 AI 補位先開打。玩家計數（同編號不重複）與全玩家排行榜走 Cloudflare 已上線；連線對戰後台尚未設定時可先打 AI，不會假裝連線成功。</div>
@@ -331,7 +360,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
 
       {step === 'welcome' && (
         <div className="quick-exp-box">
-          <div className="section-heading">⚡ 快速體驗跳關（選一場直接開打，不用先經營）</div>
+          <div className="section-heading">⚡ 名戰役跳關（選一場直接開打，不用先經營）</div>
           <div className="form-group">
             <label>我軍等級選擇（敵軍不變）</label>
             <select value={armyLevelMode} onChange={(e) => setArmyLevelMode(e.target.value as ArmyLevelMode)}>
@@ -341,7 +370,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           <div className="btn-wrap">
             {SCENARIOS.map((sc) => (
               <button key={sc.id} className="btn-warning" onClick={() => handleQuickExperience(sc)} title={`${sc.desc}｜目標：${sc.objective}`}>
-                ⚡ 快速體驗：{sc.name}（{sc.year}）以{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}出戰直接開打
+                ⚡ 名戰役：{sc.name}（{sc.year}）以{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}出戰直接開打
               </button>
             ))}
           </div>
@@ -359,12 +388,13 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                   ← 返回歡迎畫面
                 </button>
                 <h2 style={{ margin: '6px 0 2px' }}>
-                  {mode === 'quick' ? '快速遊戲模式｜勢力與點將設定' : '大亂鬥模式｜房間與點將設定'}
+                  {mode === 'quick' ? '主線統一（經營大地圖）｜勢力與點將設定' : '大亂鬥模式｜房間與點將設定'}
                 </h2>
                 <span className="subtitle">
                   先選擇所屬勢力，再從該勢力全體武將中挑選 <strong>5 名大將</strong> 作為開局主力陣容
                 </span>
               </div>
+              {beginnerNotice && <div className="hint-text onboarding-notice">{beginnerNotice}</div>}
               <div className="selected-counter">
                 已點大將：<strong>{selectedGeneralIds.length} / 5</strong>
               </div>
@@ -436,6 +466,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                 </div>
               </div>
 
+              {selectedGeneralIds.length >= 5 && <div className="hint-text" role="status">已選滿 5/5，其他武將先灰掉；想換人請先點一位已選武將取消，再選新的。</div>}
               <div className="general-draft-grid">
                 {factionGenerals.map((g) => {
                   const picked = selectedGeneralIds.includes(g.id);
@@ -503,7 +534,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                   <>
                     <div className="form-group">
                       <label>對戰人數</label>
-                      <div className="hint-text">本機單人對戰 2 AI；不同機連線對打請用上方「快速遊玩」。</div>
+                      <div className="hint-text">本機單人對戰 2 AI；不同機連線對打請用上方「快速對戰」。</div>
                     </div>
                     <div className="form-group">
                       <label>戰略版圖</label>
@@ -614,6 +645,9 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                       <option key={d.id} value={d.id}>{d.name}｜{d.desc}</option>
                     ))}
                   </select>
+                  {DIFFICULTY_GUIDE.map((d) => (
+                    <div key={d.id} className="hint-text"><strong>{d.name}：</strong>{d.desc}</div>
+                  ))}
                 </div>
                 <div className="form-group">
                   <label>我軍等級選擇（敵軍不變）</label>
@@ -624,15 +658,15 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
                 </div>
                 {mode === 'quick' && (
                   <div className="form-group">
-                    <label>⚡ 快速體驗跳關（8 場戰役直接開打，以各戰役建議勢力出戰）</label>
+                    <label>⚡ 名戰役跳關（8 場戰役直接開打，以各戰役建議勢力出戰）</label>
                     <div className="btn-wrap">
                       {SCENARIOS.map((sc) => (
                         <button key={sc.id} type="button" className="btn-warning btn-sm" onClick={() => handleQuickExperience(sc)} title={`${sc.desc}｜目標：${sc.objective}`}>
-                          快速體驗：{sc.name}（{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}）
+                          名戰役：{sc.name}（{FACTION_DESC[sc.suggestedFaction as Exclude<FactionId, 'neutral'>].name}）
                         </button>
                       ))}
                     </div>
-                    <div className="hint-text">快速體驗固定用該戰役建議勢力與推薦 5 將（不用先點將），目標城才打得到；想用自己勢力打劇本，請用下方「歷史戰役」開局。</div>
+                    <div className="hint-text">名戰役跳關固定用該戰役建議勢力與推薦 5 將（不用先點將），目標城才打得到；想用自己勢力打劇本，請用下方「歷史戰役」開局。</div>
                   </div>
                 )}
                 {mode === 'quick' && (
@@ -723,6 +757,14 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
           onClose={() => setShowCustomEditor(false)}
         />
       )}
+      {showOnboarding && (
+        <OnboardingModal
+          onClose={closeOnboarding}
+          onApplyBeginner={applyBeginnerPreset}
+          onQuickPlay={() => { closeOnboarding(); setShowQuickPlay(true); }}
+          onQuickExperience={() => { closeOnboarding(); setStep('welcome'); }}
+        />
+      )}
       {/* 第四輪：新手教學 */}
       {showTutorial && <TutorialModal onClose={() => setShowTutorial(false)} />}
       {showHowTo && <HowToPlayModal onClose={() => setShowHowTo(false)} />}
@@ -739,12 +781,13 @@ export const Lobby: React.FC<LobbyProps> = ({ onStartGame }) => {
             <div className="modal-header"><h3>🏆 全玩家排行榜（Cloudflare）</h3><button className="btn-mini" onClick={() => setShowLeaderboard(false)}>關閉</button></div>
             {cloudBoardNote && <p className="hint-text">{cloudBoardNote}</p>}
             {cloudRecordsNote && <p className="hint-text">{cloudRecordsNote}</p>}
+            <p className="hint-text">玩家總數包含已登記但還沒打完／還沒送分的玩家，所以可能比榜上名次多；榜單只列有成績的人。</p>
             {cloudBoard === null ? (
               <p className="hint-text">正在讀全玩家排行榜…（連不上會顯示原因，不會假裝有成績）</p>
             ) : cloudBoard.length === 0 ? (
               <p className="hint-text">全玩家排行榜還沒有成績，打完一局結算就會自動送分上榜。</p>
             ) : (
-              <ol>{cloudBoard.map((e, i) => (<li key={i}>{e.name}｜{e.mode ?? e.faction}｜{e.score} 分｜{e.cities} 城｜{e.turns} 回合</li>))}</ol>
+              <ol>{cloudBoard.map((e, i) => (<li key={i}>{e.name}｜{leaderboardModeLabel(e.mode)}｜{e.score} 分｜{e.cities} 城｜{e.turns} 回合</li>))}</ol>
             )}
             <h4>本機排行榜</h4>
             {listLocalScores().length === 0 ? (

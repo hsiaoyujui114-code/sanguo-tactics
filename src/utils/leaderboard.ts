@@ -18,6 +18,9 @@ export interface LeaderboardEntry {
   mode?: string;
 }
 
+export function leaderboardModeLabel(mode?: string): string {
+  return ({ quick1v1: '快速對戰 1對1（每邊3將）', quick2v2: '快速對戰 2對2（每邊4將）', general: '主線統一', campaign: '名戰役跳關' } as Record<string,string>)[mode || ''] || mode || '主線統一';
+}
 const LEADERBOARD_KEY = 'sanguo_leaderboard_v1';
 /** 本機實際保留的筆數（顯示預設取前 20）。 */
 const MAX_STORED = 100;

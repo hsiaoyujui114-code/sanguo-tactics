@@ -196,6 +196,17 @@ export function buildDispatchWithReserveAssignments(params: {
     assignments.push({ generalId: general.id, unitId: pick.unitId, troops });
     pick.left -= troops;
   }
+  // 兵種只有 4 種時第 5 將原本分不到兵（諸葛亮沒出征又沒說明）：
+  // 把最大一隊拆一半給還沒出征的駐城大將，總派兵與留守不變，盡量 5 將都上。
+  for (const general of eligible) {
+    if (assignments.some((a) => a.generalId === general.id)) continue;
+    const biggestAssignment = [...assignments].sort((a, b) => b.troops - a.troops)[0];
+    if (!biggestAssignment || biggestAssignment.troops < MIN_ASSIGNMENT_TROOPS * 2) break;
+    const share = Math.min(getCommandCap(general), Math.floor(biggestAssignment.troops / 2 / 500) * 500);
+    if (share < MIN_ASSIGNMENT_TROOPS) break;
+    biggestAssignment.troops -= share;
+    assignments.push({ generalId: general.id, unitId: biggestAssignment.unitId, troops: share });
+  }
   return assignments;
 }
 

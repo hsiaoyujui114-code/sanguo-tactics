@@ -173,9 +173,9 @@ describe('第十八輪快速遊玩開戰（打AI）', () => {
 });
 
 describe('第十八輪 Firebase 未設定誠實回報', () => {
-  it('config仍null，連線/配對一律ok:false含後台尚未設定（計數排行榜已改Cloudflare）', async () => {
+  it('config仍null，連線/配對一律ok:false含尚未開放（計數排行榜已改Cloudflare）', async () => {
     expect(isCloudConfigured()).toBe(false);
-    expect(onlineStatusText()).toContain('後台尚未設定');
+    expect(onlineStatusText()).toContain('尚未開放');
     for (const res of [
       await registerPlayerAndCount('Alan'),
       await getPlayerCount(),
@@ -184,7 +184,7 @@ describe('第十八輪 Firebase 未設定誠實回報', () => {
       await quickMatch(cfg({ opponent: 'online' })),
     ]) {
       expect(res.ok).toBe(false);
-      expect(res.reason).toContain('尚未設定');
+      expect(res.reason).toContain('尚未開放');
     }
   });
 
@@ -193,7 +193,7 @@ describe('第十八輪 Firebase 未設定誠實回報', () => {
     const modal = readSrc('../../components/QuickPlayModal.tsx');
     const app = readSrc('../../App.tsx');
     const setup = readSrc('../../../FIREBASE_SETUP.md');
-    expect(lobby).toContain('快速遊玩（1對1／2對2連線）');
+    expect(lobby).toContain('快速對戰（1對1快速打／2對2）');
     expect(modal).toContain('房間碼邀請');
     expect(modal).toContain('快速配對');
     expect(modal).toContain('AI 補位先開打');
@@ -205,7 +205,7 @@ describe('第十八輪 Firebase 未設定誠實回報', () => {
     expect(setup).toContain('hsiaoyujui114-code.github.io');
     expect(setup).toContain('match /rooms/{code}');
     expect(setup).toContain('match /players/{uid}');
-    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v14');
+    expect(readSrc('../../../public/sw.js')).toContain('sanguo-offline-v17');
     expect(readSrc('../../cloud-config.ts')).toContain('= null');
   });
 });

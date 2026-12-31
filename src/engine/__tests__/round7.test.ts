@@ -430,19 +430,19 @@ describe('回放與補缺口', () => {
 });
 
 describe('雲端存檔（未設定）', () => {
-  it('isCloudConfigured false，狀態文字含尚未設定與只存本機', () => {
+  it('isCloudConfigured false，狀態文字含尚未開放與只存本機', () => {
     expect(isCloudConfigured()).toBe(false);
-    expect(cloudStatusText()).toContain('尚未設定');
+    expect(cloudStatusText()).toContain('尚未開放');
     expect(cloudStatusText()).toContain('只存本機');
   });
 
   it('上傳／下載未設定一律 ok:false，不假裝成功', async () => {
     const up = await uploadSaveToCloud('slot1', { hello: 'world' });
     expect(up.ok).toBe(false);
-    expect(up.reason).toContain('尚未設定');
+    expect(up.reason).toContain('尚未開放');
     const down = await downloadSaveFromCloud('slot1');
     expect(down.ok).toBe(false);
-    expect(down.reason).toContain('尚未設定');
+    expect(down.reason).toContain('尚未開放');
     expect(down.data).toBeUndefined();
   });
 });
